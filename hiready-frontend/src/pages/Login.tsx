@@ -37,7 +37,8 @@ const Login = () => {
 
       toast.success(response.message || "Login successful!");
       saveSession(response.token, response.user);
-      navigate("/mastery");
+      // Admins land on /admin; everyone else on the student dashboard.
+      navigate(response.user?.role === "admin" ? "/admin" : "/mastery");
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : "";
       toast.error(message || "Login failed");
@@ -52,7 +53,7 @@ const Login = () => {
     try {
       const userData = await signInWithGoogle();
       toast.success(`Welcome back, ${userData.displayName || "User"}!`);
-      navigate("/mastery");
+      navigate(userData.role === "admin" ? "/admin" : "/mastery");
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : "";
       toast.error(message || "Failed to sign in with Google");

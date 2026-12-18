@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import DashboardLayout from "@/components/DashboardLayout";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -53,9 +54,11 @@ const AptitudeResult = () => {
 
   if (!result) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <p className="text-muted-foreground">Loading results...</p>
-      </div>
+      <DashboardLayout>
+        <div className="min-h-screen bg-background flex items-center justify-center">
+          <p className="text-muted-foreground">Loading results...</p>
+        </div>
+      </DashboardLayout>
     );
   }
 
@@ -87,6 +90,7 @@ const AptitudeResult = () => {
   });
 
   return (
+    <DashboardLayout>
     <div id="result-main" className="min-h-screen bg-background">
       {/* Header */}
       <div className="border-b border-border bg-card">
@@ -144,7 +148,7 @@ const AptitudeResult = () => {
               <div className="mt-3 inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-primary/10 border border-primary/30 text-sm">
                 <Trophy className="w-4 h-4 text-primary" />
                 <span className="font-medium text-foreground">
-                  Better than {percentile}% of candidates on this topic
+                  Better than {100 - percentile}% of candidates on this topic
                 </span>
               </div>
             )}
@@ -377,6 +381,7 @@ const AptitudeResult = () => {
         </div>
       </div>
     </div>
+    </DashboardLayout>
   );
 };
 

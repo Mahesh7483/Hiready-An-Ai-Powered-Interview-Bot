@@ -254,10 +254,10 @@ async function executeCascadeDeletion(sessionDoc, userId) {
         purgedSnapshotsCount: snapshotResult.deletedCount || 0
       };
     }
-  } catch (txErr) {
+  } catch {
+    // Already aborted, or the connection went away — either way there is
+    // nothing left to roll back and the fallback below still runs.
     if (dbSession) {
-      // Already aborted, or the connection went away — either way there is
-      // nothing left to roll back and the fallback below still runs.
       try { await dbSession.abortTransaction(); } catch { /* nothing to abort */ }
     }
     // Transaction not supported on standalone local Mongo; fall through to parallel cleanup

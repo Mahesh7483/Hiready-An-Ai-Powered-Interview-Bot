@@ -219,7 +219,6 @@ const AdminUsers = () => {
                       <Button
                         variant="ghost"
                         size="sm"
-                        asChild
                         onClick={(e) => { e.stopPropagation(); navigate(`/admin/users/${u._id}`); }}
                       >
                         <Eye className="w-3.5 h-3.5 mr-1" /> Details

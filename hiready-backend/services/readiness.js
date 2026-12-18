@@ -29,13 +29,13 @@ async function computeReadiness(userId) {
     ? new mongoose.Types.ObjectId(userId)
     : userId;
 
-  // eslint-disable-next-line global-require
+   
   const TestResult = require('../models/TestResult');
-  // eslint-disable-next-line global-require
+   
   const InterviewSession = require('../models/InterviewSession');
-  // eslint-disable-next-line global-require
+   
   const CodingSubmission = require('../models/CodingSubmission');
-  // eslint-disable-next-line global-require
+   
   const ResumeAnalysis = require('../models/ResumeAnalysis');
 
   // ── Aptitude: accuracy over every graded answer ──

@@ -3,7 +3,6 @@ const Question = require('../models/Question');
 const TestResult = require('../models/TestResult');
 const AptitudeAttempt = require('../models/AptitudeAttempt');
 const mongoose = require('mongoose');
-const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const router = express.Router();
 const { requireAuth } = require('../middleware/auth');
@@ -47,21 +46,6 @@ async function issueAptitudeAttempt({ userId, questions, topic, difficulty, mode
 }
 
 // Helper to extract authenticated user id from Authorization header if present
-function getAuthUserId(req) {
-  try {
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.split(' ')[1];
-      // No `|| 'secret'` fallback: an unset JWT_SECRET must fail closed, not
-      // fall back to a literal any attacker can sign with.
-      const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
-      return decoded.id || decoded.userId || null;
-    }
-  } catch {
-    // ignore
-  }
-  return null;
-}
 
 // POST /api/questions/quiz/start — starts a server-authoritative quiz attempt session
 router.post('/quiz/start', requireAuth, async (req, res) => {
@@ -137,7 +121,7 @@ router.post('/quiz/start', requireAuth, async (req, res) => {
     await attempt.save();
 
     const sanitizedQuestions = docs.map((q) => {
-      const { Answer, Explanation, ...safe } = q;
+      const { Answer: _Answer, Explanation: _Explanation, ...safe } = q;
       return safe;
     });
 
@@ -207,7 +191,7 @@ router.get('/quiz/:category', requireAuth, async (req, res) => {
 
     // Answer and Explanation never cross this line.
     const sanitized = questions.map((q) => {
-      const { Answer, Explanation, ...safe } = q;
+      const { Answer: _Answer, Explanation: _Explanation, ...safe } = q;
       return safe;
     });
 
@@ -756,14 +740,18 @@ router.post('/quiz/save-result', requireAuth, async (req, res) => {
       }
     }
 
-    // Percentile computation
+    // Percentile computation — other candidates only. The user's own past
+    // attempts are excluded or re-running a topic would grade you against
+    // yourself (e.g. a perfect rerun after a 0/10 would skew the cohort).
     let percentile = null;
     try {
+      const selfId = mongoose.Types.ObjectId(req.user.id);
+      const otherCandidates = { topic: attempt.topic, userId: { $ne: selfId } };
       const betterCount = await TestResult.countDocuments({
-        topic: attempt.topic,
+        ...otherCandidates,
         $expr: { $gt: [{ $divide: ['$score', '$totalQuestions'] }, { $divide: [finalScore, totalQuestions] }] }
       });
-      const totalCount = await TestResult.countDocuments({ topic: attempt.topic, totalQuestions: { $gt: 0 } });
+      const totalCount = await TestResult.countDocuments({ ...otherCandidates, totalQuestions: { $gt: 0 } });
       percentile = totalCount > 1 ? Math.round((betterCount / totalCount) * 100) : null;
     } catch { /* non-critical */ }
 
@@ -957,7 +945,7 @@ if (process.env.NODE_ENV === 'test') {
       try {
         const resultData = testResult.toObject();
         delete resultData._id;
-        const savedResult = await TestResult.findOneAndUpdate(
+        const _savedResult = await TestResult.findOneAndUpdate(
           { attemptId: attempt._id },
           { $set: resultData },
           { upsert: true, new: true, runValidators: true }
@@ -980,14 +968,16 @@ if (process.env.NODE_ENV === 'test') {
         return res.status(500).json({ error: 'Failed to save result' });
       }
 
-      // Percentile computation (identical to contract)
+      // Percentile computation (other candidates only, identical to contract)
       let percentile = null;
       try {
+        const selfId = mongoose.Types.ObjectId(req.user.id);
+        const otherCandidates = { topic: attempt.topic, userId: { $ne: selfId } };
         const betterCount = await TestResult.countDocuments({
-          topic: attempt.topic,
+          ...otherCandidates,
           $expr: { $gt: [{ $divide: ['$score', '$totalQuestions'] }, { $divide: [finalScore, totalQuestions] }] }
         });
-        const totalCount = await TestResult.countDocuments({ topic: attempt.topic, totalQuestions: { $gt: 0 } });
+        const totalCount = await TestResult.countDocuments({ ...otherCandidates, totalQuestions: { $gt: 0 } });
         percentile = totalCount > 1 ? Math.round((betterCount / totalCount) * 100) : null;
       } catch { /* non-critical */ }
 

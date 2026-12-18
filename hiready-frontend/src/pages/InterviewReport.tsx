@@ -157,6 +157,16 @@ const InterviewReport = () => {
         .map((entry) => `${entry.role === "interviewer" ? "INTERVIEWER" : "CANDIDATE"}: ${entry.text}`)
         .join("\n\n");
 
+      if (transcript.trim().length < 20) {
+        // Client-side guard: the server requires a transcript of 20-60000
+        // characters and answers a shorter one with 400 "transcript must be a
+        // string between 20 and 60000 characters" — which then surfaces as a
+        // misleading "problem reaching the server". Say the real cause instead.
+        throw new Error(
+          `The interview transcript is too short to analyze (${transcript.trim().length} characters).`
+        );
+      }
+
       const savedConfig = sessionStorage.getItem("interviewConfig");
       const targetRole = savedConfig ? JSON.parse(savedConfig).role : undefined;
 

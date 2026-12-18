@@ -32,16 +32,21 @@ export interface ProctoringState {
   videoRef: React.RefObject<HTMLVideoElement>;
 }
 
-let modelsPromise: Promise<[blazeface.BlazeFaceModel, cocoSsd.ObjectDetection]> | null = null;
+let modelsPromise: Promise<{ face: blazeface.BlazeFaceModel | null; person: cocoSsd.ObjectDetection }> | null = null;
 
-async function getSharedModels(): Promise<[blazeface.BlazeFaceModel, cocoSsd.ObjectDetection]> {
+async function getSharedModels(): Promise<{ face: blazeface.BlazeFaceModel | null; person: cocoSsd.ObjectDetection }> {
   if (!modelsPromise) {
     modelsPromise = (async () => {
-      const [faceModel, personModel] = await Promise.all([
-        blazeface.load(),
-        cocoSsd.load({ base: "lite_mobilenet_v2" }),
-      ]);
-      return [faceModel, personModel];
+      const personModel = await cocoSsd.load({ base: "lite_mobilenet_v2" });
+      // BlazeFace loads from tfhub.dev, which some browsers block; without it the
+      // person detection above still runs, so don't let it kill the whole monitor.
+      let faceModel: blazeface.BlazeFaceModel | null = null;
+      try {
+        faceModel = await blazeface.load();
+      } catch {
+        faceModel = null;
+      }
+      return { face: faceModel, person: personModel };
     })();
   }
   return modelsPromise;
@@ -130,12 +135,16 @@ export function useProctoringDetection(sessionId: string): ProctoringState {
 
     async function loadModels() {
       try {
-        const [faceModel, personModel] = await getSharedModels();
+        const { face, person } = await getSharedModels();
         if (cancelled) return;
-        blazefaceModelRef.current = faceModel;
-        cocoModelRef.current = personModel;
+        blazefaceModelRef.current = face;
+        cocoModelRef.current = person;
         setModelsLoading(false);
-        setStatus("Models loaded. Monitoring...");
+        setStatus(
+          face
+            ? "Models loaded. Monitoring..."
+            : "Detection running (face model unavailable — person detection active)."
+        );
       } catch {
         if (!cancelled) {
           setModelError("Computer vision detection models failed to load.");
