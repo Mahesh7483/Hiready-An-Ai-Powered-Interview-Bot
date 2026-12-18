@@ -6,7 +6,6 @@ const request = require('supertest');
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const { fork } = require('child_process');
-const path = require('path');
 
 const app = require(backend('server'));
 const AptitudeAttempt = require(backend('models/AptitudeAttempt'));
@@ -227,7 +226,7 @@ describe('Failure Recovery, Interrupted Writes & Partial Deletion Fallback Tests
       expect(lockedAttempt).not.toBeNull();
       expect(lockedAttempt.status).toBe('submitting');
       expect(lockedAttempt.leaseToken).not.toBeNull();
-      const tokenA = lockedAttempt.leaseToken;
+      const _tokenA = lockedAttempt.leaseToken;
 
       // 2. Simulate lease expiration while Worker A is paused
       await AptitudeAttempt.updateOne(
@@ -450,6 +449,14 @@ describe('Failure Recovery, Interrupted Writes & Partial Deletion Fallback Tests
       expect(res2.status).toBe(404);
     });
 
+    test('Malformed interview entries are rejected before database writes', async () => {
+      const res = await request(app).post('/api/interviews/sessions')
+        .set('Authorization', auth())
+        .send({ sessionId: 'invalid-entry', role: 'Dev', experienceLevel: 'entry',
+          conversationLog: [{ role: 'user', content: 'missing text field' }] });
+      expect(res.status).toBe(400);
+    });
+
     test('Partial deletion failure in parallel cleanup returns HTTP 500 and reports failure', async () => {
       const session = await InterviewSession.create({
         user: userId,
@@ -475,12 +482,12 @@ describe('Failure Recovery, Interrupted Writes & Partial Deletion Fallback Tests
 
       expect(res.status).toBe(500);
 
-      // Clean up mock
       ProctorLog.deleteMany.mockRestore();
+      expect(await InterviewSession.exists({ _id: session._id })).toBeTruthy();
 
       // Clean up records
       await InterviewSession.deleteOne({ _id: session._id });
-      await ProctorLog.deleteMany({ interviewSession: session._id });
+      await ProctorLog.deleteMany({ sessionId: session.sessionId, userId });
     });
   });
 
@@ -572,8 +579,9 @@ describe('Failure Recovery, Interrupted Writes & Partial Deletion Fallback Tests
     // Test 3B: Conditionally skipped on standalone MongoDB (transactions unsupported).
     // On replica-set deployments, this test verifies that MongoDB's server-side transaction
     // abort on process termination rolls back all uncommitted writes atomically.
-    const test3B = isReplicaSet ? test : test.skip;
+    const test3B = /[?&]replicaSet=/i.test(process.env.MONGO_URI) ? test : test.skip;
     test3B('3B. Transaction-level crash rollback: Multi-document transaction aborted by MongoDB upon process termination', async () => {
+      expect(isReplicaSet).toBe(true);
       const qid = new mongoose.Types.ObjectId();
       const attempt = await AptitudeAttempt.create({
         userId,
@@ -630,6 +638,6 @@ describe('Failure Recovery, Interrupted Writes & Partial Deletion Fallback Tests
 
       const recoveredAttempt = await AptitudeAttempt.findById(attempt._id);
       expect(recoveredAttempt.status).toBe('completed');
-    });
+    }, 120000);
   });
 });

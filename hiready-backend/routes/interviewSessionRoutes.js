@@ -33,6 +33,9 @@ router.post('/sessions', async (req, res) => {
   if (!Array.isArray(conversationLog)) {
     return res.status(400).json({ error: 'conversationLog array is required' });
   }
+  if (conversationLog.some(m => typeof m?.text !== 'string' || !m.text.trim())) {
+    return res.status(400).json({ error: 'Each conversation entry requires non-empty text' });
+  }
   // Hard size guard: max ~80 entries (40 questions round-trip), each capped
   if (conversationLog.length > 80) {
     return res.status(400).json({ error: 'conversationLog too large' });
@@ -254,13 +257,12 @@ async function executeCascadeDeletion(sessionDoc, userId) {
         purgedSnapshotsCount: snapshotResult.deletedCount || 0
       };
     }
-  } catch {
-    // Already aborted, or the connection went away — either way there is
-    // nothing left to roll back and the fallback below still runs.
+  } catch (error) {
     if (dbSession) {
       try { await dbSession.abortTransaction(); } catch { /* nothing to abort */ }
     }
-    // Transaction not supported on standalone local Mongo; fall through to parallel cleanup
+    // Never retry a failed transaction as unrelated writes. Preserve the session for retry.
+    throw error;
   } finally {
     if (dbSession) {
       try { dbSession.endSession(); } catch { /* already ended */ }
@@ -272,9 +274,9 @@ async function executeCascadeDeletion(sessionDoc, userId) {
   // biometric frames, which are a separate collection since Phase A.
   const [proctorResult, snapshotResult] = await Promise.all([
     ProctorLog.deleteMany(proctorQuery),
-    ProctorSnapshot.deleteMany(proctorQuery),
-    InterviewSession.deleteOne({ _id: sessionDoc._id })
+    ProctorSnapshot.deleteMany(proctorQuery)
   ]);
+  await InterviewSession.deleteOne({ _id: sessionDoc._id });
 
   return {
     success: true,
