@@ -16,6 +16,7 @@ googleProvider.addScope("profile");
 googleProvider.addScope("email");
 
 export interface UserData {
+  role?: "admin" | "user";
   uid: string;
   displayName: string | null;
   email: string | null;
@@ -26,7 +27,7 @@ export interface UserData {
  * Exchanges the Firebase ID token for a backend JWT so Google users get the
  * same authenticated access (resume analysis, AI, proctor logs) as email users.
  */
-async function exchangeFirebaseToken(idToken: string): Promise<string> {
+async function exchangeFirebaseToken(idToken: string): Promise<{ token: string; role: "admin" | "user" }> {
   let res: Response;
   try {
     // eslint-disable-next-line no-restricted-globals -- pre-auth: this call is what mints the backend JWT, so there is no session to attach or expire (and a 401 here means a bad Firebase token, not an expired session)
@@ -51,7 +52,7 @@ async function exchangeFirebaseToken(idToken: string): Promise<string> {
 
   const data = await res.json();
   if (!data.token) throw new Error("Sign-in did not return a session token");
-  return data.token;
+  return { token: data.token, role: data.user?.role === "admin" ? "admin" : "user" };
 }
 
 /**
@@ -72,7 +73,8 @@ export const signInWithGoogle = async (): Promise<UserData> => {
 
     // Mint a backend session from the Firebase identity
     const idToken = await user.getIdToken();
-    const token = await exchangeFirebaseToken(idToken);
+    const { token, role } = await exchangeFirebaseToken(idToken);
+    userData.role = role;
 
     saveSession(token, userData);
 
