@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { GraduationCap, Mail, Lock, User } from "lucide-react";
+import { ArrowLeft, GraduationCap, Mail, Lock, User } from "lucide-react";
 import { toast } from "sonner";
 import { signInWithGoogle } from "@/lib/auth";
 import { authAPI } from "@/lib/api";
@@ -77,6 +77,13 @@ const Signup = () => {
   return (
     <div className="min-h-screen bg-background flex items-center justify-center p-4">
       <div className="w-full max-w-md">
+        <Link
+          to="/"
+          className="mb-2 inline-flex min-h-11 items-center gap-2 rounded-md px-2 text-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          Back to home
+        </Link>
         <div className="bg-card rounded-2xl shadow-xl p-8 border border-border">
           {/* Logo */}
           <div className="flex flex-col items-center mb-8">
