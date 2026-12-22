@@ -8,7 +8,7 @@ import { Progress } from "@/components/ui/progress";
 import { ArrowLeft, MessageSquare, CheckCircle2, AlertTriangle, AlertCircle, Loader2, FileText, ShieldAlert } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Radar, Legend } from "recharts";
 import { toast } from "sonner";
-import { attachInterviewAnalysis } from "@/lib/historyApi";
+import { hasAnswer } from "@/lib/interviewEligibility";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { apiFetch } from "@/lib/api";
 
@@ -58,7 +58,7 @@ const EVENT_LABELS: Record<string, string> = {
 };
 
 const InterviewReport = () => {
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [isAnalyzing, setIsAnalyzing] = useState(true);
   const [analysisError, setAnalysisError] = useState<Error | null>(null);
   const [conversation, setConversation] = useState<ConversationEntry[]>([]);
   const [proctorLogs, setProctorLogs] = useState<ProctorLogEntry[]>([]);
@@ -67,29 +67,8 @@ const InterviewReport = () => {
     answers: Array<{ durationSec: number; words: number; wpm: number; fillers: number }>;
     totals: { words: number; fillers: number; speakingSec: number; avgWpm: number };
   } | null>(null);
-  const [reportData, setReportData] = useState<AnalysisResult>({
-    role: "Front-end Developer",
-    confidenceScore: 0,
-    contentScore: 0,
-    overallScore: 0,
-    strengths: [],
-    improvements: [],
-    rejectionReasons: [],
-    performanceBreakdown: {
-      technicalSkills: 0,
-      communication: 0,
-      problemSolving: 0,
-      confidence: 0,
-    },
-    skillsAssessment: {
-      technical: 0,
-      communication: 0,
-      leadership: 0,
-      problemSolving: 0,
-      adaptability: 0,
-      teamwork: 0,
-    },
-  });
+  const [reportData, setReportData] = useState<AnalysisResult | null>(null);
+  const [incomplete, setIncomplete] = useState(false);
 
   useEffect(() => {
     loadAndAnalyzeInterview();
@@ -110,74 +89,34 @@ const InterviewReport = () => {
       }
     }
 
-    // Load integrity record (violation count / termination flag)
-    const savedIntegrity = sessionStorage.getItem("interviewIntegrity");
-    if (savedIntegrity) {
-      try {
-        setIntegrity(JSON.parse(savedIntegrity));
-      } catch {
-        // ignore malformed data
-      }
-    }
-
-    // Load delivery metrics (WPM / fillers / answer durations)
-    const savedMetrics = sessionStorage.getItem("interviewMetrics");
-    if (savedMetrics) {
-      try {
-        setMetrics(JSON.parse(savedMetrics));
-      } catch {
-        // ignore malformed data
-      }
-    }
-    
-    if (!savedConversation) {
-      toast.error("No interview data found. Please complete an interview first.");
-      return;
-    }
-
-    try {
-      const conversationData: ConversationEntry[] = JSON.parse(savedConversation);
-      setConversation(conversationData);
-
-      // Analyze the interview using Groq
-      await analyzeInterviewWithLLM(conversationData);
-    } catch (error) {
-      console.error("Error loading interview data:", error);
-      toast.error("Failed to load interview data");
-    }
-  };
-
-  const analyzeInterviewWithLLM = async (conversationData: ConversationEntry[]) => {
     setIsAnalyzing(true);
     setAnalysisError(null);
-
     try {
-      // Analysis runs server-side — no API key is exposed to the browser
-      const transcript = conversationData
-        .map((entry) => `${entry.role === "interviewer" ? "INTERVIEWER" : "CANDIDATE"}: ${entry.text}`)
-        .join("\n\n");
-
-      if (transcript.trim().length < 20) {
-        // Client-side guard: the server requires a transcript of 20-60000
-        // characters and answers a shorter one with 400 "transcript must be a
-        // string between 20 and 60000 characters" — which then surfaces as a
-        // misleading "problem reaching the server". Say the real cause instead.
-        throw new Error(
-          `The interview transcript is too short to analyze (${transcript.trim().length} characters).`
-        );
+      const log = JSON.parse(savedConversation || "[]");
+      const integrity = JSON.parse(sessionStorage.getItem("interviewIntegrity") || "null");
+      const metrics = JSON.parse(sessionStorage.getItem("interviewMetrics") || "null");
+      if (sessionStorage.getItem("interviewIncomplete") === "true" ||
+          integrity?.terminated || !hasAnswer(log, metrics?.totals)) {
+        setIncomplete(true);
+        return;
       }
-
-      const savedConfig = sessionStorage.getItem("interviewConfig");
-      const targetRole = savedConfig ? JSON.parse(savedConfig).role : undefined;
-
+      setIntegrity(integrity);
+      setMetrics(metrics);
+      setConversation(log);
+      const sessionId = sessionStorage.getItem("interviewSessionId");
+      if (!sessionId) throw new Error("No saved interview was found.");
       const response = await apiFetch(`/ai/interview-analyze`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ transcript, targetRole }),
+        body: JSON.stringify({ sessionId }),
       });
 
+      if (response.status === 422) {
+        setIncomplete(true);
+        return;
+      }
       if (!response.ok) {
         const error = await response.json().catch(() => ({}));
         throw new Error(error.error || `Analysis failed (${response.status})`);
@@ -187,26 +126,67 @@ const InterviewReport = () => {
       setReportData(analysis);
       toast.success("Interview analysis completed!");
 
-      // Attach the analysis to the persisted session (if it was saved)
-      const savedSessionId = sessionStorage.getItem("interviewSessionId");
-      if (savedSessionId) {
-        attachInterviewAnalysis(savedSessionId, analysis);
-      }
     } catch (error) {
-      console.error("Error analyzing interview:", error);
-      /**
-       * This used to keep the default state and render the full report —
-       * bar chart, radar chart, score cards — showing 0/100 in every category
-       * against a role of "Front-end Developer" that the candidate may never
-       * have chosen. A scored rejection is a serious thing to show someone.
-       * Inventing one because a request failed is worse than showing nothing.
-       */
       toast.error("Could not analyse this interview.");
       setAnalysisError(error instanceof Error ? error : new Error("Analysis failed"));
     } finally {
       setIsAnalyzing(false);
     }
   };
+
+  if (incomplete || analysisError) {
+    return (
+      <DashboardLayout>
+        <div className="p-6 lg:p-8 max-w-3xl mx-auto">
+          <div className="flex items-center gap-4 mb-8">
+            <Link to="/mastery">
+              <Button variant="ghost" size="sm">
+                <ArrowLeft className="mr-2 w-4 h-4" />
+                Back to Dashboard
+              </Button>
+            </Link>
+            <div className="h-8 w-px bg-border" />
+            <h1 className="text-2xl font-bold text-foreground">Interview Feedback Report</h1>
+          </div>
+          {incomplete ? (
+            <Card>
+              <CardContent className="py-8 text-center">
+                <h2 className="text-lg font-semibold">Interview incomplete</h2>
+                <p className="text-sm text-muted-foreground mt-1">
+                  No score was assigned. This interview is excluded from rankings and averages.
+                </p>
+              </CardContent>
+            </Card>
+          ) : (
+            <QueryError what="the analysis of this interview" error={analysisError}
+              onRetry={() => void loadAndAnalyzeInterview()} />
+          )}
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  if (isAnalyzing || !reportData) {
+    return (
+      <DashboardLayout>
+        <div className="p-6 lg:p-8 max-w-6xl mx-auto">
+          <Card className="mb-8 border-2 border-primary/50 bg-primary/5">
+            <CardContent className="py-8">
+              <div className="flex flex-col items-center gap-4">
+                <Loader2 className="w-12 h-12 text-primary animate-spin" />
+                <div className="text-center">
+                  <p className="text-lg font-semibold text-foreground">Analyzing Your Interview...</p>
+                  <p className="text-sm text-muted-foreground mt-1">
+                    Our AI is reviewing your responses and generating detailed feedback
+                  </p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      </DashboardLayout>
+    );
+  }
 
   // Chart data - derived from LLM analysis
   const performanceData = [
@@ -224,43 +204,6 @@ const InterviewReport = () => {
     { skill: 'Adaptability', A: reportData.skillsAssessment.adaptability, fullMark: 100 },
     { skill: 'Teamwork', A: reportData.skillsAssessment.teamwork, fullMark: 100 }
   ];
-
-  /**
-   * A failed analysis must not render a report.
-   *
-   * Every score below is derived from reportData, whose initial state is zero
-   * in every category with the role hardcoded to "Front-end Developer". Keeping
-   * that on failure drew a complete, professional-looking report — bar chart,
-   * radar chart, three score cards — telling the candidate they scored 0/100
-   * across the board for a job they may never have applied for.
-   */
-  if (analysisError && !isAnalyzing) {
-    return (
-      <DashboardLayout>
-        <div className="p-6 lg:p-8 max-w-3xl mx-auto">
-          <div className="flex items-center gap-4 mb-8">
-            <Link to="/mastery">
-              <Button variant="ghost" size="sm">
-                <ArrowLeft className="mr-2 w-4 h-4" />
-                Back to Dashboard
-              </Button>
-            </Link>
-            <div className="h-8 w-px bg-border" />
-            <h1 className="text-2xl font-bold text-foreground">Interview Feedback Report</h1>
-          </div>
-          <QueryError
-            what="the analysis of this interview"
-            error={analysisError}
-            onRetry={() => void loadAndAnalyzeInterview()}
-          />
-          <p className="text-sm text-muted-foreground text-center mt-4">
-            Your answers were not lost — they are saved with the session and can be
-            analysed again.
-          </p>
-        </div>
-      </DashboardLayout>
-    );
-  }
 
   return (
     <DashboardLayout>
@@ -290,22 +233,6 @@ const InterviewReport = () => {
           </Link>
         </div>
 
-        {/* Analysis Loading State */}
-        {isAnalyzing && (
-          <Card className="mb-8 border-2 border-primary/50 bg-primary/5">
-            <CardContent className="py-8">
-              <div className="flex flex-col items-center gap-4">
-                <Loader2 className="w-12 h-12 text-primary animate-spin" />
-                <div className="text-center">
-                  <p className="text-lg font-semibold text-foreground">Analyzing Your Interview...</p>
-                  <p className="text-sm text-muted-foreground mt-1">
-                    Our AI is reviewing your responses and generating detailed feedback
-                  </p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        )}
 
         {/* Score Cards */}
         <div className="grid md:grid-cols-3 gap-6 mb-8">

@@ -30,7 +30,7 @@ export interface AttemptDTO {
   sectionResults: Array<{
     sectionIndex: number;
     type: string;
-    score: number;
+    score: number | null;
     maxScore: number;
   }>;
   startedAt: string;
@@ -87,7 +87,7 @@ export const assessmentAPI = {
     apiJson<{
       template: TemplateDTO;
       attempt: AttemptDTO;
-      summary: { totalScore: number; maxScore: number; pct: number; violationScore: number; status: string };
+      summary: { totalScore: number | null; maxScore: number; pct: number | null; violationScore: number; status: string };
     }>(`/assessment/attempt/${attemptId}/report`),
 
   getCodingQuestion: (id: string) =>

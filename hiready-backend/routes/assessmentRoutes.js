@@ -1,3 +1,5 @@
+const InterviewSession = require('../models/InterviewSession');
+const { answer, eligible, visibleSections } = require('../services/interviewEligibility');
 const express = require('express');
 const mongoose = require('mongoose');
 const router = express.Router();
@@ -188,7 +190,7 @@ function attemptForClient(attempt, template) {
     breakEndsAt: attempt.breakEndsAt,
     violationScore: attempt.violationScore,
     violationThreshold: template.violationThreshold,
-    sectionResults: attempt.sectionResults,
+    sectionResults: visibleSections(attempt.sectionResults),
     startedAt: attempt.startedAt,
     completedAt: attempt.completedAt,
   };
@@ -583,25 +585,28 @@ router.post('/attempt/:id/section/:idx/submit', async (req, res) => {
       result.score = Math.min(Math.round(score * 100) / 100, result.maxScore);
       result.meta = { submissionIds: [...bestPerQuestion.keys()], codingQuestionIds: state.codingQuestionIds || [] };
     } else if (section.type === 'voice-interview') {
-      // Voice stage: the score is derived SERVER-SIDE from verifiable inputs
-      // only (duration vs. target, conversation turns). A client-posted
-      // analysis score is stored as advisory metadata — it never becomes the
-      // grade, so a manipulated client can't award itself points.
-      const rawDuration = Number(req.body.durationSeconds);
-      const rawTurns = Number(req.body.conversationTurns);
-      const durationSeconds = Number.isFinite(rawDuration) && rawDuration > 0 ? Math.min(rawDuration, section.minutes * 60 + 120) : 0;
-      const conversationTurns = Number.isFinite(rawTurns) && rawTurns > 0 ? Math.min(Math.round(rawTurns), 200) : 0;
+      // Never reuse a prior interview or accept client-reported duration as evidence.
+      const id = req.body.sessionId;
+      const session = attempt.sectionStartedAt && typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id)
+        ? await InterviewSession.findOne({
+          _id: id, user: req.user.id, mode: 'assessment', createdAt: { $gte: attempt.sectionStartedAt },
+        }).lean() : null;
+      const rawDuration = session?.metricsJson?.totals?.speakingSec;
+      const conversationTurns = session && eligible(session) ? session.conversationLog.filter(answer).length : 0;
+      const durationSeconds = Number.isFinite(rawDuration) && rawDuration > 0
+        ? Math.min(rawDuration, section.minutes * 60 + 120) : 0;
+      const incomplete = !conversationTurns || !durationSeconds;
       const targetSeconds = (section.interviewDurationMin || 10) * 60;
       // 80% for meeting the duration target, 20% for sustained conversation
       // (roughly one turn per minute, capped) — generous caps keep honest reporters whole.
       const durationScore = Math.min(durationSeconds / targetSeconds, 1) * 8;
       const turnScore = Math.min(conversationTurns / Math.max(targetSeconds / 60, 1), 1) * 2;
-      result.score = Math.round((durationScore + turnScore) * 100) / 100;
-      result.maxScore = 10;
+      result.score = incomplete ? null : Math.round((durationScore + turnScore) * 100) / 100;
+      result.maxScore = incomplete ? 0 : 10;
       result.meta = {
+        incomplete,
         durationSeconds,
         conversationTurns,
-        reportedAnalysisScore: req.body.analysisScore ?? null,
         scoredBy: 'server-derived',
       };
     }
@@ -712,15 +717,16 @@ router.get('/attempt/:id/report', async (req, res) => {
     const attempt = await AssessmentAttempt.findOne({ _id: req.params.id, userId: req.user.id }).lean();
     if (!attempt) return res.status(404).json({ error: 'Attempt not found' });
     const template = await AssessmentTemplate.findById(attempt.templateId).select('title targetRole sections').lean();
+    attempt.sectionResults = visibleSections(attempt.sectionResults);
     const totalScore = (attempt.sectionResults || []).reduce((s, r) => s + (r.score || 0), 0);
     const maxScore = (attempt.sectionResults || []).reduce((s, r) => s + (r.maxScore || 0), 0);
     res.json({
       template,
       attempt,
       summary: {
-        totalScore: Math.round(totalScore * 100) / 100,
+        totalScore: maxScore ? Math.round(totalScore * 100) / 100 : null,
         maxScore,
-        pct: maxScore ? Math.round((totalScore / maxScore) * 100) : 0,
+        pct: maxScore ? Math.round((totalScore / maxScore) * 100) : null,
         violationScore: attempt.violationScore,
         status: attempt.status,
       },
@@ -797,7 +803,7 @@ router.get('/admin/attempts', requireAdmin, async (req, res) => {
       .limit(100)
       .populate('userId', 'name email')
       .lean();
-    res.json({ attempts });
+    res.json({ attempts: attempts.map(a => ({ ...a, sectionResults: visibleSections(a.sectionResults) })) });
   } catch {
     res.status(500).json({ error: 'Failed to load attempts' });
   }
