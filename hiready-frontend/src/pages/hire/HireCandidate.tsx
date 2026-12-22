@@ -113,8 +113,9 @@ const HireCandidate = () => {
           {data.assessments.map((a) => {
             const v = VERDICT[a.integrity] ?? VERDICT.unknown;
             const Icon = v.icon;
-            const total = a.sections.reduce((s, x) => s + x.score, 0);
-            const max = a.sections.reduce((s, x) => s + x.maxScore, 0);
+            const scored = a.sections.filter(x => x.score != null && x.maxScore > 0);
+            const total = scored.reduce((s, x) => s + (x.score ?? 0), 0);
+            const max = scored.reduce((s, x) => s + x.maxScore, 0);
             return (
               <Card key={a.attemptId} className="border border-border">
                 <CardContent className="pt-6">
@@ -124,8 +125,7 @@ const HireCandidate = () => {
                         {max > 0 ? `${Math.round((total / max) * 100)}%` : "—"}
                       </div>
                       <p className="text-xs text-muted-foreground mt-1">
-                        {total}/{max} across {a.sections.length} section
-                        {a.sections.length === 1 ? "" : "s"}
+                        {max > 0 ? `${total}/${max} across ${scored.length} section${scored.length === 1 ? "" : "s"}` : "Not scored"}
                       </p>
                     </div>
                     <div className="text-right">
@@ -143,7 +143,7 @@ const HireCandidate = () => {
                           <span className="text-sm font-medium capitalize">{s.type.replace(/-/g, " ")}</span>
                           <span className="text-sm text-muted-foreground">
                             <span className="font-semibold text-foreground">{pct(s.percent)}</span>
-                            <span className="ml-2">{s.score}/{s.maxScore}</span>
+                            <span className="ml-2">{s.score == null ? "Not scored" : `${s.score}/${s.maxScore}`}</span>
                           </span>
                         </div>
                         <div className="h-1.5 rounded-full bg-muted overflow-hidden">

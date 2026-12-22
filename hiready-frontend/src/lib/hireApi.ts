@@ -45,7 +45,7 @@ export interface Scorecard {
     status: string;
     integrity: IntegrityVerdict;
     sections: Array<{
-      index: number; type: string; score: number; maxScore: number; percent: number | null;
+      index: number; type: string; score: number | null; maxScore: number; percent: number | null;
     }>;
     startedAt: string;
     completedAt: string;
