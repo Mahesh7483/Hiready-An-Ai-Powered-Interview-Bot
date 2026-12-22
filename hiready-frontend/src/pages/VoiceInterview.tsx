@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { Mic, MicOff, X, Volume2, SkipForward, BookOpen, Laptop, Clock, Users, Briefcase, ShieldAlert } from "lucide-react";
+import { ArrowLeft, Mic, MicOff, Volume2, SkipForward, BookOpen, Laptop, Clock, Users, Briefcase, ShieldAlert } from "lucide-react";
 import CandidateWebcamMonitor from "@/components/proctoring/CandidateWebcamMonitor";
 import { sendProctorLog, type ProctorEvent } from "@/lib/proctorLogger";
 import { captureWebcamSnapshot } from "@/lib/webcamSnap";
@@ -81,7 +81,7 @@ const GuidelinesScreen: React.FC<{
         "The interview runs in fullscreen. Exiting fullscreen is a violation and you will be forced back in",
         "Switching tabs, minimizing, or clicking another window is a violation",
         "Copy, cut, paste, right-click, and developer tools are completely blocked",
-        "Your webcam is monitored throughout — keep your face visible at all times",
+        "Keep your face visible. Gaze and phone hints run locally and do not count as violations.",
         "3 violations = the interview is TERMINATED immediately and flagged in your report",
         "All violations are logged with timestamps to your permanent interview record"
       ]
@@ -247,7 +247,7 @@ const GuidelinesScreen: React.FC<{
               onClick={onBack}
               className="flex-1"
             >
-              Back to Home
+              Back to setup
             </Button>
             <Button
               onClick={handleStartClick}
@@ -287,13 +287,15 @@ const ROLE_SUGGESTIONS = [
   const EXPERIENCE_LEVELS = ["Fresher", "Intern", "Entry-Level", "Mid-Level", "Senior-Level"];
 
 const InterviewSetupScreen: React.FC<{
+  initial?: InterviewConfig;
   onContinue: (config: InterviewConfig) => void;
-}> = ({ onContinue }) => {
-  const [role, setRole] = useState("Frontend Developer");
-  const [experienceLevel, setExperienceLevel] = useState("Mid-Level");
-  const [jobDescription, setJobDescription] = useState("");
-  const [mode, setMode] = useState<"assessment" | "practice">("assessment");
-  const [interviewType, setInterviewType] = useState<"technical" | "behavioral">("technical");
+}> = ({ onContinue, initial }) => {
+  const navigate = useNavigate();
+  const [role, setRole] = useState(initial?.role ?? "Frontend Developer");
+  const [experienceLevel, setExperienceLevel] = useState(initial?.experienceLevel ?? "Mid-Level");
+  const [jobDescription, setJobDescription] = useState(initial?.jobDescription ?? "");
+  const [mode, setMode] = useState<"assessment" | "practice">(initial?.mode ?? "assessment");
+  const [interviewType, setInterviewType] = useState<"technical" | "behavioral">(initial?.interviewType ?? "technical");
 
   const handleContinue = () => {
     if (!role.trim()) {
@@ -313,6 +315,9 @@ const InterviewSetupScreen: React.FC<{
     <div className="min-h-screen bg-gradient-to-br from-background via-background to-primary/5 flex items-center justify-center p-4">
       <Card className="w-full max-w-2xl border border-border shadow-2xl animate-in slide-in-from-bottom-5 duration-500">
         <div className="bg-gradient-to-r from-primary/10 to-transparent border-b border-border p-8">
+          <Button variant="ghost" size="sm" onClick={() => navigate("/practice/interview")}>
+            <ArrowLeft className="w-4 h-4 mr-1.5" /> Back to instructions
+          </Button>
           <div className="flex items-center gap-3">
             <div className="p-2 bg-primary/10 rounded-lg">
               <Briefcase className="w-6 h-6 text-primary" />
@@ -465,6 +470,7 @@ const InterviewSetupScreen: React.FC<{
 const VoiceInterviewContent = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const setup = useRef<InterviewConfig>();
   const [phase, setPhase] = useState<"setup" | "guidelines" | "interview">("setup");
 
   const [isRecording, setIsRecording] = useState(false);
@@ -518,6 +524,7 @@ const VoiceInterviewContent = () => {
   const MAX_VIOLATIONS = 3;
   const [violationCount, setViolationCount] = useState(0);
   const violationCountRef = useRef(0);
+  const ending = useRef(false);
   const endedByViolationsRef = useRef(false);
 
   const registerViolation = (type: string, message: string) => {
@@ -624,7 +631,7 @@ const VoiceInterviewContent = () => {
 
     // Fullscreen exit
     const handleFullscreenChange = () => {
-      if (!document.fullscreenElement && !isPractice) {
+      if (!ending.current && !document.fullscreenElement && !isPractice) {
         registerViolation(
           "fullscreen_exit_detected",
           "Fullscreen mode exited! Re-entering fullscreen."
@@ -690,6 +697,7 @@ const VoiceInterviewContent = () => {
 
   // Configure the AI interviewer and move to the guidelines screen
   const handleSetupContinue = (config: InterviewConfig) => {
+    setup.current = config;
     setJobRole(config.role);
     setExperienceLevel(config.experienceLevel);
     setInterviewMode(config.mode ?? "assessment");
@@ -967,7 +975,9 @@ const VoiceInterviewContent = () => {
   /**
    * End the interview and navigate to report
    */
-  const handleEndInterview = async () => {
+  const handleEndInterview = async (backToPractice = false) => {
+    if (ending.current) return;
+    ending.current = true;
     // Stop any ongoing recording
     if (isRecording) {
       deepgramService.stopLiveTranscription();
@@ -1044,7 +1054,7 @@ const VoiceInterviewContent = () => {
     });
 
     toast.success("Interview ended");
-    navigate("/practice/interview/report");
+    navigate(backToPractice ? "/practice" : "/practice/interview/report");
   };
 
   // ── Round structure: maps question index to the strict prompt's plan ──
@@ -1064,7 +1074,7 @@ const VoiceInterviewContent = () => {
 
   // Phase-based rendering: setup → guidelines → live interview
   if (phase === "setup") {
-    return <InterviewSetupScreen onContinue={handleSetupContinue} />;
+    return <InterviewSetupScreen initial={setup.current} onContinue={handleSetupContinue} />;
   }
 
   if (phase === "guidelines") {
@@ -1132,11 +1142,13 @@ const VoiceInterviewContent = () => {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={handleEndInterview}
+                onClick={() => {
+                  if (window.confirm("End this interview, save the session and go back to practice?")) void handleEndInterview(true);
+                }}
                 className="text-destructive hover:text-destructive"
               >
-                <X className="w-4 h-4 mr-1" />
-                Leave Interview
+                <ArrowLeft className="w-4 h-4 mr-1" />
+                Back to practice
               </Button>
             </div>
           </div>
@@ -1268,7 +1280,7 @@ const VoiceInterviewContent = () => {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={handleEndInterview}
+                onClick={() => void handleEndInterview()}
                 className="text-destructive hover:text-destructive"
               >
                 End Interview

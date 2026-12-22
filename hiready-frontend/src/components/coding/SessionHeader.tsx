@@ -1,3 +1,4 @@
+import { AttentionStatus } from "@/components/proctoring/AttentionStatus";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -5,7 +6,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import {
-  Braces, Clock, Loader2, LogOut, Play, Send, ShieldAlert, ShieldCheck,
+  Braces, Clock, Loader2, ArrowLeft, Play, Send, ShieldAlert, ShieldCheck,
 } from "lucide-react";
 import type { ProctoringMode } from "@/hooks/useStrictProctoring";
 import { LANGUAGES, formatClock } from "@/lib/coding";
@@ -77,6 +78,7 @@ export const SessionHeader: React.FC<SessionHeaderProps> = ({
                   : <ShieldCheck className="w-3 h-3 mr-1" />}
                 {strict ? "Interview" : "Practice"}
               </Badge>
+              {strict && <AttentionStatus />}
               {strict && (
                 <span className="text-[11px] text-muted-foreground">
                   Violations {violationCount}/{maxViolations}
@@ -126,7 +128,7 @@ export const SessionHeader: React.FC<SessionHeaderProps> = ({
           </Button>
 
           <Button size="sm" variant="ghost" onClick={onExit}>
-            <LogOut className="w-4 h-4 mr-1.5" /> End
+            <ArrowLeft className="w-4 h-4 mr-1.5" /> Back
           </Button>
         </div>
       </div>

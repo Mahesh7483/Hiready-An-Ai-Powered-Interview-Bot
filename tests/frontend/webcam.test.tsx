@@ -7,6 +7,7 @@ const mock = vi.hoisted(() => ({
   camera: vi.fn(), face: vi.fn(), detect: vi.fn(), log: vi.fn(),
   backend: vi.fn(), faceLoad: vi.fn(), peopleLoad: vi.fn(),
 }));
+vi.mock("@mediapipe/tasks-vision", () => ({ FilesetResolver: { forVisionTasks: async () => { throw new Error("offline"); } } }));
 vi.mock("@tensorflow/tfjs", () => ({ setBackend: mock.backend, ready: async () => {} }));
 vi.mock("@tensorflow-models/blazeface", () => ({ load: mock.faceLoad }));
 vi.mock("@tensorflow-models/coco-ssd", () => ({ load: mock.peopleLoad }));
@@ -87,4 +88,20 @@ test("a failed frame does not count as a missing face",async()=>{
   show();await tick();
   expect(mock.log).not.toHaveBeenCalled();
   await tick();expect(screen.getByText("Face detected")).toBeTruthy();
+});
+
+test("a sustained visible phone is a hint, never a violation", async () => {
+  let frame = 0;
+  vi.spyOn(HTMLMediaElement.prototype, "currentTime", "get").mockImplementation(() => ++frame);
+  mock.detect.mockResolvedValue([{class:"cell phone",score:.92,bbox:[85,150,30,60]}]);
+  show();
+  await tick();
+  expect(screen.queryByText(/Phone visible/)).toBeNull();
+  await tick();
+  await tick();
+  expect(screen.getByText(/Phone visible/)).toBeTruthy();
+  expect(mock.log).not.toHaveBeenCalled();
+  track.muted = true;
+  await tick();
+  expect(screen.queryByText(/Phone visible/)).toBeNull();
 });

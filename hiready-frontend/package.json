@@ -48,7 +48,8 @@
     "recharts": "^2.15.4",
     "sonner": "^1.7.4",
     "tailwind-merge": "^2.6.0",
-    "tailwindcss-animate": "^1.0.7"
+    "tailwindcss-animate": "^1.0.7",
+    "@mediapipe/tasks-vision": "0.10.14"
   },
   "devDependencies": {
     "@eslint/js": "^9.32.0",

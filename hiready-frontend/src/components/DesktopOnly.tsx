@@ -1,4 +1,6 @@
-import { MonitorSmartphone } from "lucide-react";
+import { Link } from "react-router-dom";
+import { Button } from "@/components/ui/button";
+import { ArrowLeft, MonitorSmartphone } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { detectDevice } from "@/lib/deviceGuard";
 
@@ -49,6 +51,9 @@ export const DesktopOnly = ({ activity, children }: DesktopOnlyProps) => {
         <p className="text-xs text-muted-foreground pt-2 border-t border-border">
           Please switch to a laptop or desktop computer to continue.
         </p>
+        <Button asChild variant="ghost" size="sm">
+          <Link to="/practice"><ArrowLeft className="w-4 h-4 mr-1.5" /> Back to practice</Link>
+        </Button>
       </Card>
     </div>
   );

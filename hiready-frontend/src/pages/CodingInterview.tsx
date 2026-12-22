@@ -283,6 +283,9 @@ const CodingInterview = () => {
     return (
       <DashboardLayout>
         <div className="max-w-5xl mx-auto px-4 py-8">
+          <Button variant="ghost" size="sm" onClick={() => navigate("/practice")}>
+            <ArrowLeft className="w-4 h-4 mr-1.5" /> Back to practice
+          </Button>
           <div className="mb-8">
             <h1 className="text-2xl font-bold text-foreground">Coding practice</h1>
             <p className="text-sm text-muted-foreground mt-1">
@@ -407,7 +410,7 @@ const CodingInterview = () => {
                       id: "interview" as const,
                       icon: ShieldAlert,
                       title: "Interview conditions",
-                      body: "Fullscreen is enforced, copy and paste are blocked, and 3 violations submit your work and end the session.",
+                      body: "Fullscreen is enforced, copy and paste are blocked, and 3 violations submit your work and end the session. Local webcam hints for gaze and visible phones do not count as violations.",
                     },
                   ]).map((opt) => {
                     const Icon = opt.icon;
@@ -438,9 +441,6 @@ const CodingInterview = () => {
                   onClick={start}
                 >
                   Start session
-                </Button>
-                <Button variant="ghost" className="w-full" onClick={() => navigate("/practice")}>
-                  <ArrowLeft className="w-4 h-4 mr-1.5" /> Back to practice
                 </Button>
               </CardContent>
             </Card>
