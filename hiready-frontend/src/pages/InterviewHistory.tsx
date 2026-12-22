@@ -146,7 +146,7 @@ const InterviewHistory = () => {
                           variant="outline"
                           className={`text-[10px] ${s.mode === "assessment" ? "text-destructive border-destructive/40" : "text-success border-success/40"}`}
                         >
-                          {s.mode}
+                          {s.mode}{s.incomplete && " · Incomplete · Not scored"}
                         </Badge>
                         {s.integrity?.terminated && (
                           <Badge variant="outline" className="text-[10px] bg-destructive/10 text-destructive border-destructive/40">

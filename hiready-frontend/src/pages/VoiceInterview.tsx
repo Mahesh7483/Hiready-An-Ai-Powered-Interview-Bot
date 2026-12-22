@@ -1,3 +1,4 @@
+import { hasAnswer } from "@/lib/interviewEligibility";
 import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 
@@ -710,6 +711,9 @@ const VoiceInterviewContent = () => {
   useEffect(() => {
     if (phase !== "interview") return;
 
+    for (const key of ["interviewSessionId", "interviewConversation", "interviewIntegrity", "interviewMetrics", "interviewIncomplete"]) {
+      sessionStorage.removeItem(key);
+    }
     // Mark when the live interview started (for duration stats)
     sessionStartRef.current = Date.now();
 
@@ -1009,7 +1013,7 @@ const VoiceInterviewContent = () => {
       })
     );
 
-    // Persist the session to the user's history (non-blocking)
+    // Persist the session to the user's history
     const durationSeconds = Math.round((Date.now() - sessionStartRef.current) / 1000);
 
     // Aggregate delivery metrics
@@ -1031,7 +1035,12 @@ const VoiceInterviewContent = () => {
     };
     sessionStorage.setItem('interviewMetrics', JSON.stringify(metricsJson));
 
-    saveInterviewSession({
+    const incomplete = backToPractice || endedByViolationsRef.current ||
+      violationCountRef.current >= MAX_VIOLATIONS || !hasAnswer(conversationLog, totals);
+    sessionStorage.setItem("interviewIncomplete", String(incomplete));
+    sessionStorage.removeItem("interviewSessionId");
+    const id = await saveInterviewSession({
+      incomplete,
       sessionId: sessionIdRef.current,
       role: jobRole,
       experienceLevel,
@@ -1049,11 +1058,13 @@ const VoiceInterviewContent = () => {
         terminated:
           endedByViolationsRef.current || violationCountRef.current >= MAX_VIOLATIONS,
       },
-    }).then((id) => {
-      if (id) sessionStorage.setItem('interviewSessionId', id);
-    });
-
-    toast.success("Interview ended");
+    }).catch(() => null);
+    if (id) {
+      sessionStorage.setItem("interviewSessionId", id);
+      toast.success("Interview ended");
+    } else {
+      toast.error("Interview could not be saved. No score was assigned.");
+    }
     navigate(backToPractice ? "/practice" : "/practice/interview/report");
   };
 

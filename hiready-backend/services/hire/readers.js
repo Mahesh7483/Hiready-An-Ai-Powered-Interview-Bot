@@ -1,3 +1,4 @@
+const { scoredFilter, visibleSections } = require('../interviewEligibility');
 const AssessmentAttempt = require('../../models/AssessmentAttempt');
 const AssessmentTemplate = require('../../models/AssessmentTemplate');
 const InterviewSession = require('../../models/InterviewSession');
@@ -64,7 +65,7 @@ async function getScorecard(access) {
     // Older attempts predate the derived field; absent is honest, and better
     // than implying a clean run we never actually evaluated.
     integrity: a.integrityVerdict || 'unknown',
-    sections: (a.sectionResults || []).map((s) => ({
+    sections: visibleSections(a.sectionResults).map((s) => ({
       index: s.sectionIndex,
       type: s.type,
       score: s.score,
@@ -85,6 +86,7 @@ async function getInterviewSummary(access) {
   // were being scored and shown to recruiters alongside real ones.
   const sessions = await InterviewSession.find({
     user: access.candidateId,
+    ...scoredFilter(),
     mode: { $ne: 'practice' },
   })
     .select('role experienceLevel durationSeconds analysisJson createdAt')

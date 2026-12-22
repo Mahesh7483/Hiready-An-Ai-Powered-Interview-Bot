@@ -71,6 +71,7 @@ export async function deleteResumeAnalysis(id: string): Promise<boolean> {
 
 // ── Interview session history ──────────────────────────────────────────
 export interface InterviewSessionSummary {
+  incomplete?: boolean;
   _id: string;
   sessionId: string;
   role: string;
@@ -88,6 +89,7 @@ export interface ConversationTurn {
 }
 
 export async function saveInterviewSession(payload: {
+  incomplete: boolean;
   sessionId: string;
   role: string;
   experienceLevel: string;
@@ -100,6 +102,7 @@ export async function saveInterviewSession(payload: {
   interviewType?: "technical" | "behavioral";
 }): Promise<string | null> {
   const res = await apiFetch(`/interviews/sessions`, {
+    signal: AbortSignal.timeout(30000),
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -107,17 +110,6 @@ export async function saveInterviewSession(payload: {
   if (!res.ok) return null;
   const data = await res.json().catch(() => null);
   return data?.id ?? null;
-}
-
-export async function attachInterviewAnalysis(
-  id: string,
-  analysisJson: unknown
-): Promise<void> {
-  await apiFetch(`/interviews/sessions/${id}/analysis`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ analysisJson }),
-  }).catch(() => {});
 }
 
 export async function fetchInterviewSessions(

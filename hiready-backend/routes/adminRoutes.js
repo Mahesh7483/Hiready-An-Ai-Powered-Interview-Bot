@@ -1,3 +1,4 @@
+const { scoredFilter } = require('../services/interviewEligibility');
 const express = require('express');
 const mongoose = require('mongoose');
 const router = express.Router();
@@ -1160,7 +1161,7 @@ async function scoreEveryStudent() {
 
     // Interview: mean of the AI analysis overall score
     InterviewSession.aggregate([
-      { $match: { analysisJson: { $ne: null } } },
+      { $match: { ...scoredFilter() } },
       { $group: { _id: '$user', score: { $avg: '$analysisJson.overallScore' } } }
     ]),
 

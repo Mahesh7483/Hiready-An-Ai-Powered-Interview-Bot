@@ -288,17 +288,15 @@ const AssessmentPipeline = () => {
     if (!attempt || !activeSection) return;
     setSubmitting(true);
     try {
-      let durationSeconds = 0;
-      try {
-        const m = JSON.parse(sessionStorage.getItem("interviewMetrics") || "{}");
-        durationSeconds = m?.totals?.speakingSec || 0;
-      } catch { /* ignore */ }
       const data = await assessmentAPI.submitSection(attempt._id, activeSection.index, {
-        durationSeconds,
-        conversationTurns: 0,
+        sessionId: sessionStorage.getItem("interviewSessionId"),
       });
       setAttempt(data.attempt);
-      toast.success("Interview section complete");
+      if (data.attempt.sectionResults[activeSection.index]?.score == null) {
+        toast.info("Interview incomplete. No score was assigned.");
+      } else {
+        toast.success("Interview section complete");
+      }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Submit failed");
     } finally {
@@ -353,13 +351,13 @@ const AssessmentPipeline = () => {
           <Card className="mb-6">
             <CardContent className="py-8 text-center">
               <p className="text-5xl font-bold text-primary">
-                {attempt.sectionResults.reduce((s, r) => s + r.score, 0).toFixed(1)}
+                {attempt.sectionResults.some(r => r.score != null) ? attempt.sectionResults.reduce((s, r) => s + (r.score ?? 0), 0).toFixed(1) : "Not scored"}
               </p>
               <p className="text-muted-foreground mt-2">Total score</p>
               <div className="flex justify-center gap-6 mt-6">
                 {attempt.sectionResults.map((r, i) => (
                   <div key={i} className="text-sm">
-                    <p className="font-semibold text-foreground">{r.score}/{r.maxScore}</p>
+                    <p className="font-semibold text-foreground">{r.score == null ? "Not scored" : `${r.score}/${r.maxScore}`}</p>
                     <p className="text-muted-foreground text-xs">{r.type}</p>
                   </div>
                 ))}
