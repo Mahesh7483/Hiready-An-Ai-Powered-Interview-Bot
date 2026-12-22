@@ -1,7 +1,8 @@
 import { eyeMonitor } from "@/lib/eyeMonitor";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { openCamera, playCamera, cameraMessage } from "@/lib/camera";
-import { loadFace, loadPeople } from "@/lib/detectionModels";
+import { objectMonitor } from "@/lib/objectMonitor";
+import { loadFace } from "@/lib/detectionModels";
 import { sendProctorLog, type ProctorEvent } from "@/lib/proctorLogger";
 import { registerWebcamStream, captureWebcamSnapshot } from "@/lib/webcamSnap";
 
@@ -84,14 +85,17 @@ export function useProctoringDetection(sessionId: string, mode: "full" | "coding
     let timer: ReturnType<typeof setTimeout> | undefined;
     let watchdog: ReturnType<typeof setTimeout> | undefined;
     let face: Awaited<ReturnType<typeof loadFace>> | undefined;
-    let people: Awaited<ReturnType<typeof loadPeople>> | undefined;
+    let people: ReturnType<typeof objectMonitor> | undefined;
     let faceFailed = false;
-    let peopleFailed = false;
+    function attentionLabel(label: string) {
+      return people?.failed ? label : label.replace("Phone check unavailable", "Loading phone check");
+    }
 
     function stop() {
       if (stopped) return;
       stopped = true;
       eyes?.close();
+      people?.close();
       clearTimeout(timer);
       clearTimeout(watchdog);
       if (stream) {
@@ -127,17 +131,18 @@ export function useProctoringDetection(sessionId: string, mode: "full" | "coding
         setWarnings([]);
         setModelError("Waiting for camera frames.");
       } else if (mode !== "full") {
-        const objects = people ? await people.detect(video).catch(() => null) : null;
+        const objects = await people?.detect(video) ?? null;
         if (stopped) return;
-        setAttention((track.muted ? eyes?.reset() : eyes?.sample(video, objects)) ?? "");
-      } else if (face || people) {
+        setAttention(attentionLabel((track.muted ? eyes?.reset() : eyes?.sample(video, objects)) ?? ""));
+        setModelError(people?.failed ? "Phone check unavailable." : null);
+      } else if (face || people?.ready) {
         // Run sequentially because COCO temporarily changes TensorFlow backends.
         const faces = face ? await face.estimateFaces(video, false).catch(() => null) : null;
         if (stopped) return;
-        const persons = people ? await people.detect(video).catch(() => null) : null;
+        const persons = await people?.detect(video) ?? null;
         if (stopped) return;
         if (!track.muted && track.readyState === "live" && video.readyState >= 2 && !video.paused) {
-          setAttention(eyes?.sample(video, persons, faces?.length === 1) ?? "");
+          setAttention(attentionLabel(eyes?.sample(video, persons, faces?.length === 1) ?? ""));
           const next: WarningType[] = [];
           if (faces?.length === 0) next.push("no_face_detected");
           if (faces && faces.length > 1) next.push("multiple_faces_detected");
@@ -149,10 +154,10 @@ export function useProctoringDetection(sessionId: string, mode: "full" | "coding
           setStatus(message || (faces ? "Face detected" : "Waiting for face detection."));
           const problems = [];
           if (faces === null && (face || faceFailed)) problems.push("Face detection unavailable.");
-          if (persons === null && (people || peopleFailed)) problems.push("Person detection unavailable.");
+          if (persons === null && people?.failed) problems.push("Phone and person detector unavailable.");
           setModelError(problems.length ? [message, ...problems].filter(Boolean).join(" ") : null);
         }
-      } else if (faceFailed && peopleFailed) {
+      } else if (faceFailed && people?.failed) {
         setModelsLoading(false);
         setModelError("Detection models unavailable.");
       }
@@ -190,10 +195,9 @@ export function useProctoringDetection(sessionId: string, mode: "full" | "coding
       eyes = eyeMonitor();
       setStatus("Loading detection models...");
       if (mode === "full") void loadFace().then(model => { face = model; }, () => { faceFailed = true; });
-      void loadPeople().then(model => { people = model; }, () => { peopleFailed = true; });
+      people = objectMonitor();
       watchdog = setTimeout(() => {
         if (!face) faceFailed = true;
-        if (!people) peopleFailed = true;
       }, 20000);
       void detect();
     }

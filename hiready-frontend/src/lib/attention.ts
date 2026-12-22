@@ -26,20 +26,21 @@ export function gazeFromEyes(points: Point[], shapes: Shape[]): Gaze {
 }
 
 export function attentionTracker() {
-  let last = -Infinity, previous: Gaze = "unknown", streak = 0, phones = 0, aligned = 0;
+  let last = -Infinity, previous: Gaze = "unknown", streak = 0, phones = 0, edge = 0, aligned = 0;
   return (now: number, gaze: Gaze, boxes: Box[] | null, height: number, eyeY?: number) => {
-    if (now - last > 4500 || now <= last) streak = phones = aligned = 0;
+    if (now - last > 4500 || now <= last) streak = phones = edge = aligned = 0;
     last = now;
     streak = previous === gaze ? streak + 1 : 1;
     previous = gaze;
-    const devices = boxes?.filter(b => b.class === "cell phone" && b.score >= 0.7) ?? [];
+    const devices = boxes?.filter(b => b.class === "cell phone" && b.score >= 0.50) ?? [];
     phones = devices.length ? phones + 1 : 0;
+    edge = boxes?.some(b => b.class === "possible phone") ? edge + 1 : 0;
     const below = eyeY !== undefined && height > 0 &&
       devices.some(({bbox: [, y, , h]}) => (y + h / 2) / height > eyeY + 0.08);
     aligned = below && gaze === "down" ? aligned + 1 : 0;
     if (aligned >= 3) return "Possibly looking at phone";
     const label = gaze === "unknown" ? "Gaze unclear" : streak < 3 ? "Checking gaze" :
       gaze === "forward" ? "Likely facing screen" : gaze === "down" ? "Looking down" : "Looking away";
-    return label + (phones >= 3 ? " · Phone visible" : boxes === null ? " · Phone check unavailable" : "");
+    return label + (phones >= 2 ? " · Phone visible" : edge >= 2 ? " · Possible phone at frame edge" : boxes === null ? " · Phone check unavailable" : "");
   };
 }

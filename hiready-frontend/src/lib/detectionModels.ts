@@ -17,14 +17,17 @@ async function initializeBackend() {
 }
 
 let backend: Promise<void> | undefined;
+function ensureBackend() {
+  backend ??= initializeBackend().catch(error => {
+    backend = undefined;
+    throw error;
+  });
+  return backend;
+}
 function cached<T>(load: () => Promise<T>) {
   let pending: Promise<T> | undefined;
   return () => {
-    backend ??= initializeBackend().catch(error => {
-      backend = undefined;
-      throw error;
-    });
-    pending ??= backend.then(load).catch(error => {
+    pending ??= ensureBackend().then(load).catch(error => {
       pending = undefined;
       throw error;
     });
@@ -34,4 +37,7 @@ function cached<T>(load: () => Promise<T>) {
 
 // A failed model download must not poison subsequent sessions or block the other detector.
 export const loadFace = cached(() => blazeface.load());
-export const loadPeople = cached(() => cocoSsd.load({ base: "lite_mobilenet_v2" }));
+export async function loadPeople() {
+  await ensureBackend();
+  return cocoSsd.load({ base: "lite_mobilenet_v2" });
+}
