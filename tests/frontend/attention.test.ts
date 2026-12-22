@@ -23,7 +23,7 @@ test("both eyes give directional hints and closed eyes are unknown", () => {
 test("only sustained downward gaze with a visible phone below the eyes suggests phone viewing", () => {
   const sample = attentionTracker();
   const results = times.map(t => sample(t,"down",[phone],240,.4));
-  expect(results.slice(0,2)).toEqual(["Checking gaze","Checking gaze"]);
+  expect(results.slice(0,2)).toEqual(["Checking gaze","Checking gaze · Phone visible"]);
   expect(results[2]).toBe("Possibly looking at phone");
   expect(sample(6000,"down",[],240,.4)).toBe("Looking down");
 });
@@ -39,4 +39,11 @@ test("phone visibility is independent of gaze, and stale evidence expires", () =
   expect(times.map(t=>sample(t,"forward",[phone],240,.4))[2]).toBe("Likely facing screen · Phone visible");
   expect(sample(12000,"down",[phone],240,.4)).toBe("Checking gaze");
   expect(sample(13500,"unknown",null,240)).toBe("Gaze unclear · Phone check unavailable");
+});
+
+test("cropped device hints cannot establish phone use, even with downward gaze", () => {
+  const sample = attentionTracker();
+  const edge = [{...phone, class:"possible phone"}];
+  expect(times.map(t=>sample(t,"down",edge,240,.4))[2]).toBe("Looking down · Possible phone at frame edge");
+  expect(sample(6000,"down",[],240,.4)).toBe("Looking down");
 });

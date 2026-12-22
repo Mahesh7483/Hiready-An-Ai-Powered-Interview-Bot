@@ -34,3 +34,4 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+/public/vision/efficientdet-lite0-4b591000.tflite
