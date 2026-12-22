@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from "react";
-import * as blazeface from "@tensorflow-models/blazeface";
-import * as cocoSsd from "@tensorflow-models/coco-ssd";
-import "@tensorflow/tfjs";
+import { openCamera, playCamera, cameraMessage } from "@/lib/camera";
+import { loadFace, loadPeople } from "@/lib/detectionModels";
 import { sendProctorLog, type ProctorEvent } from "@/lib/proctorLogger";
 import { registerWebcamStream, captureWebcamSnapshot } from "@/lib/webcamSnap";
 
@@ -27,29 +26,10 @@ export interface ProctoringState {
   warnings: WarningType[];
   logs: ProctorEvent[];
   cameraDenied: boolean;
+  retry: () => void;
   modelsLoading: boolean;
   modelError: string | null;
   videoRef: React.RefObject<HTMLVideoElement>;
-}
-
-let modelsPromise: Promise<{ face: blazeface.BlazeFaceModel | null; person: cocoSsd.ObjectDetection }> | null = null;
-
-async function getSharedModels(): Promise<{ face: blazeface.BlazeFaceModel | null; person: cocoSsd.ObjectDetection }> {
-  if (!modelsPromise) {
-    modelsPromise = (async () => {
-      const personModel = await cocoSsd.load({ base: "lite_mobilenet_v2" });
-      // BlazeFace loads from tfhub.dev, which some browsers block; without it the
-      // person detection above still runs, so don't let it kill the whole monitor.
-      let faceModel: blazeface.BlazeFaceModel | null = null;
-      try {
-        faceModel = await blazeface.load();
-      } catch {
-        faceModel = null;
-      }
-      return { face: faceModel, person: personModel };
-    })();
-  }
-  return modelsPromise;
 }
 
 export function useProctoringDetection(sessionId: string): ProctoringState {
@@ -61,9 +41,14 @@ export function useProctoringDetection(sessionId: string): ProctoringState {
   const [modelsLoading, setModelsLoading] = useState(true);
   const [modelError, setModelError] = useState<string | null>(null);
 
-  const blazefaceModelRef = useRef<blazeface.BlazeFaceModel | null>(null);
-  const cocoModelRef = useRef<cocoSsd.ObjectDetection | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => {
+    setCameraDenied(false);
+    setWarnings([]);
+    setModelError(null);
+    setModelsLoading(true);
+    setAttempt(n => n + 1);
+  }, []);
   const lastLoggedRef = useRef<Record<string, number>>({});
 
   // --------------- helpers ---------------
@@ -86,163 +71,120 @@ export function useProctoringDetection(sessionId: string): ProctoringState {
     [sessionId]
   );
 
-  // --------------- camera setup ---------------
-
   useEffect(() => {
-    let cancelled = false;
+    const video = videoRef.current;
+    let stopped = false;
+    let stream: MediaStream | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    let face: Awaited<ReturnType<typeof loadFace>> | undefined;
+    let people: Awaited<ReturnType<typeof loadPeople>> | undefined;
+    let faceFailed = false;
+    let peopleFailed = false;
 
-    async function setupCamera() {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: 320, height: 240, facingMode: "user" },
-          audio: false,
+    function stop() {
+      if (stopped) return;
+      stopped = true;
+      clearTimeout(timer);
+      clearTimeout(watchdog);
+      if (stream) {
+        stream.getTracks().forEach(track => {
+          track.removeEventListener("ended", disconnected);
+          track.stop();
         });
-        if (cancelled) {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
-        }
-        streamRef.current = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          videoRef.current.play().catch(() => {});
-        }
-        registerWebcamStream(stream, videoRef.current);
-        setCameraDenied(false);
-      } catch {
-        if (cancelled) return;
-        setCameraDenied(true);
-        setStatus("Camera access is required for the interview.");
-        setWarnings(["camera_permission_denied"]);
-        logEvent("camera_permission_denied");
+        if (video?.srcObject === stream) video.srcObject = null;
+        registerWebcamStream(null, null);
       }
     }
 
-    setupCamera();
+    function fail(error: unknown, permission = false) {
+      if (stopped) return;
+      stop();
+      setModelsLoading(false);
+      setCameraDenied(true);
+      setStatus(cameraMessage(error));
+      setWarnings(permission ? ["camera_permission_denied"] : []);
+      if (permission) logEvent("camera_permission_denied");
+    }
 
-    return () => {
-      cancelled = true;
-      registerWebcamStream(null, null);
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
-      }
-    };
-  }, [logEvent]);
+    function disconnected() {
+      fail(new DOMException("Disconnected", "AbortError"));
+    }
 
-  // --------------- model loading ---------------
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function loadModels() {
-      try {
-        const { face, person } = await getSharedModels();
-        if (cancelled) return;
-        blazefaceModelRef.current = face;
-        cocoModelRef.current = person;
+    async function detect() {
+      if (stopped) return;
+      const track = stream?.getVideoTracks()[0];
+      if (!track || track.readyState === "ended") return disconnected();
+      if (!video || track.muted || video.paused || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+        setWarnings([]);
+        setModelError("Waiting for camera frames.");
+      } else if (face || people) {
+        // Run sequentially because COCO temporarily changes TensorFlow backends.
+        const faces = face ? await face.estimateFaces(video, false).catch(() => null) : null;
+        if (stopped) return;
+        const persons = people ? await people.detect(video).catch(() => null) : null;
+        if (stopped) return;
+        if (!track.muted && track.readyState === "live" && video.readyState >= 2 && !video.paused) {
+          const next: WarningType[] = [];
+          if (faces?.length === 0) next.push("no_face_detected");
+          if (faces && faces.length > 1) next.push("multiple_faces_detected");
+          if (persons && persons.filter(p => p.class === "person").length > 1) next.push("multiple_people_detected");
+          next.forEach(logEvent);
+          setWarnings(next);
+          setModelsLoading(false);
+          const message = next.map(w => WARNING_MESSAGES[w]).join(" | ");
+          setStatus(message || (faces ? "Face detected" : "Waiting for face detection."));
+          const problems = [];
+          if (faces === null && (face || faceFailed)) problems.push("Face detection unavailable.");
+          if (persons === null && (people || peopleFailed)) problems.push("Person detection unavailable.");
+          setModelError(problems.length ? [message, ...problems].filter(Boolean).join(" ") : null);
+        }
+      } else if (faceFailed && peopleFailed) {
         setModelsLoading(false);
-        setStatus(
-          face
-            ? "Models loaded. Monitoring..."
-            : "Detection running (face model unavailable — person detection active)."
-        );
+        setModelError("Detection models unavailable.");
+      }
+      if (!stopped) timer = setTimeout(detect, DETECTION_INTERVAL_MS);
+    }
+
+    async function start() {
+      setStatus("Initializing camera...");
+      let acquired: MediaStream;
+      try {
+        acquired = await openCamera();
+      } catch (error) {
+        fail(error, (error as Error)?.name === "NotAllowedError");
+        return;
+      }
+      if (stopped) {
+        acquired.getTracks().forEach(track => track.stop());
+        return;
+      }
+      stream = acquired;
+      const track = stream.getVideoTracks()[0];
+      if (!video || !track) return disconnected();
+      track.addEventListener("ended", disconnected);
+      watchdog = setTimeout(disconnected, 15000);
+      try {
+        await playCamera(video, stream);
       } catch {
-        if (!cancelled) {
-          setModelError("Computer vision detection models failed to load.");
-        }
+        fail(new Error("Playback failed"));
+        return;
       }
+      if (stopped) return;
+      clearTimeout(watchdog);
+      registerWebcamStream(stream, video);
+      setStatus("Loading detection models...");
+      void loadFace().then(model => { face = model; }, () => { faceFailed = true; });
+      void loadPeople().then(model => { people = model; }, () => { peopleFailed = true; });
+      watchdog = setTimeout(() => {
+        if (!face) faceFailed = true;
+        if (!people) peopleFailed = true;
+      }, 20000);
+      void detect();
     }
+    void start();
+    return stop;
+  }, [attempt, logEvent]);
 
-    loadModels();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // --------------- detection loop ---------------
-
-  useEffect(() => {
-    if (cameraDenied || modelsLoading || modelError) return;
-
-    let isMounted = true;
-    let isProcessing = false;
-    let timerId: ReturnType<typeof setTimeout> | null = null;
-
-    async function runDetection() {
-      if (!isMounted) return;
-      const video = videoRef.current;
-
-      if (video && video.readyState >= 4 && !isProcessing) {
-        isProcessing = true;
-        try {
-          // Face detection via BlazeFace
-          const faces = blazefaceModelRef.current
-            ? await blazefaceModelRef.current.estimateFaces(video, false)
-            : [];
-
-          // Person detection via COCO-SSD
-          const predictions = cocoModelRef.current
-            ? await cocoModelRef.current.detect(video)
-            : [];
-
-          if (!isMounted) return;
-
-          const newWarnings: WarningType[] = [];
-
-          // Face logic
-          if (faces.length === 0) {
-            newWarnings.push("no_face_detected");
-            logEvent("no_face_detected");
-          } else if (faces.length > 1) {
-            newWarnings.push("multiple_faces_detected");
-            logEvent("multiple_faces_detected");
-          }
-
-          // Person logic
-          const personCount = predictions.filter((p) => p.class === "person").length;
-          if (personCount > 1) {
-            newWarnings.push("multiple_people_detected");
-            logEvent("multiple_people_detected");
-          }
-
-          setWarnings((prev) => {
-            const isSame = prev.length === newWarnings.length && prev.every((w, i) => w === newWarnings[i]);
-            return isSame ? prev : newWarnings;
-          });
-
-          if (newWarnings.length === 0) {
-            setStatus("Face detected");
-          } else {
-            setStatus(
-              newWarnings.map((w) => WARNING_MESSAGES[w]).join(" | ")
-            );
-          }
-        } catch {
-          // Silently recover — single frame inference error should not break loop
-        } finally {
-          isProcessing = false;
-        }
-      }
-
-      if (isMounted) {
-        timerId = setTimeout(runDetection, DETECTION_INTERVAL_MS);
-      }
-    }
-
-    runDetection();
-
-    return () => {
-      isMounted = false;
-      if (timerId) clearTimeout(timerId);
-    };
-  }, [cameraDenied, modelsLoading, modelError, logEvent]);
-
-  return {
-    status,
-    warnings,
-    logs,
-    cameraDenied,
-    modelsLoading,
-    modelError,
-    videoRef,
-  };
+  return { status, warnings, logs, cameraDenied, modelsLoading, modelError, videoRef, retry };
 }
