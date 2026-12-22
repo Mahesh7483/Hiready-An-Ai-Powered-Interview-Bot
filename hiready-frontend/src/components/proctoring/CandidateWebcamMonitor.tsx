@@ -23,6 +23,7 @@ const CandidateWebcamMonitor: React.FC<Props> = ({
   onLogsUpdate,
 }) => {
   const {
+    attention,
     status,
     warnings,
     logs,
@@ -93,6 +94,9 @@ const CandidateWebcamMonitor: React.FC<Props> = ({
       <h3 className="text-xl font-semibold text-foreground mb-1">{candidateName} (You)</h3>
       <p className="text-sm text-muted-foreground mb-3">Candidate</p>
 
+      {!cameraDenied && attention && (
+        <p className="text-xs text-muted-foreground mb-1" title="Estimated locally. These hints do not affect your score.">{attention}</p>
+      )}
       {/* Status line */}
       {!cameraDenied && (
         <div className="w-full max-w-[260px]">

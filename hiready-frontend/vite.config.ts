@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
+import { readFileSync, readdirSync } from "node:fs";
 import { componentTagger } from "lovable-tagger";
 
 // https://vitejs.dev/config/
@@ -14,7 +15,20 @@ export default defineConfig(({ mode }) => ({
       port: 8080,
     },
   },
-  plugins: [react(), mode === "development" && componentTagger()].filter(Boolean),
+  plugins: [
+    react(), mode === "development" && componentTagger(),
+    {
+      name: "serve-local-vision-runtime",
+      apply: "build" as const,
+      generateBundle(this: import("rollup").PluginContext) {
+        const dir = path.resolve(__dirname, "node_modules/@mediapipe/tasks-vision/wasm");
+        for (const name of readdirSync(dir)) {
+          if (!/\.(js|wasm)$/.test(name)) continue;
+          this.emitFile({ type: "asset", fileName: "vision/0.10.14/" + name, source: readFileSync(path.join(dir, name)) });
+        }
+      },
+    },
+  ].filter(Boolean),
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

@@ -11,7 +11,8 @@ import { toast } from "sonner";
 import { assessmentAPI, type AttemptDTO, type AssessmentSectionDTO } from "@/lib/assessmentApi";
 import { apiJson, apiFetch } from "@/lib/api";
 import { reportViolationEvent } from "@/lib/assessmentProctor";
-import { registerWebcamStream, captureWebcamSnapshot } from "@/lib/webcamSnap";
+import { AttentionStatus } from "@/components/proctoring/AttentionStatus";
+import { captureWebcamSnapshot } from "@/lib/webcamSnap";
 
 interface QuizQ {
   _id: string;
@@ -153,32 +154,6 @@ const AssessmentPipeline = () => {
       window.removeEventListener("blur", onBlur);
     };
   }, [attempt, attempt?.status, attempt?._id]);
-
-  // ── Webcam stream for section-boundary face re-verification ──
-  useEffect(() => {
-    if (!attempt || attempt.status === "completed" || attempt.status === "auto_submitted") return;
-    let stream: MediaStream | null = null;
-    let cancelled = false;
-    navigator.mediaDevices
-      ?.getUserMedia({ video: { width: 320, height: 240, facingMode: "user" }, audio: false })
-      .then((s) => {
-        if (cancelled) {
-          s.getTracks().forEach((t) => t.stop());
-          return;
-        }
-        stream = s;
-        registerWebcamStream(s);
-      })
-      .catch(() => {
-        /* camera unavailable — evidence is best-effort, never blocks the attempt */
-      });
-    return () => {
-      cancelled = true;
-      registerWebcamStream(null);
-      stream?.getTracks().forEach((t) => t.stop());
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- (re)register once per attempt
-  }, [attempt?._id]);
 
   // ── Face re-verification at each section boundary (same person throughout?) ──
   useEffect(() => {
@@ -461,6 +436,7 @@ const AssessmentPipeline = () => {
               <Clock className="w-4 h-4" />
               <span className={remainingMin <= 2 ? "text-red-600" : ""}>{fmtTime(sectionRemaining ?? 0)}</span>
             </div>
+            {attempt.status === "in_progress" && <AttentionStatus assessment key={attempt._id} />}
             <Badge variant="outline" className="gap-1">
               <ShieldAlert className="w-3.5 h-3.5" />
               {attempt.violationScore} / {attempt.violationThreshold}

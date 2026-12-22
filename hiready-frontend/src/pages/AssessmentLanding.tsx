@@ -69,7 +69,7 @@ const AssessmentLanding = () => {
           <h1 className="text-3xl font-bold text-foreground">Assessments</h1>
         </div>
         <p className="text-muted-foreground mb-8">
-          Unified technical assessments: aptitude, coding, and a live voice interview — proctored, with scheduled breaks.
+          Unified technical assessments: aptitude, coding, and a live voice interview — proctored, with scheduled breaks. Local webcam hints estimate gaze and flag visible phones without affecting scores.
         </p>
 
         {loadError ? (

@@ -4,7 +4,7 @@ import DashboardLayout from "@/components/DashboardLayout";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Clock, Users, Laptop, BookOpen, AlertCircle } from "lucide-react";
+import { ArrowLeft, Clock, Users, Laptop, BookOpen, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
 
 // ============================================================
@@ -68,6 +68,9 @@ const GuidelinesScreen: React.FC<{
         
         {/* Header Section */}
         <div className="bg-gradient-to-r from-primary/10 to-transparent border-b border-border p-8">
+          <Button variant="ghost" size="sm" onClick={onBack}>
+            <ArrowLeft className="w-4 h-4 mr-1.5" /> Back to practice
+          </Button>
           <div className="space-y-2">
             <h1 className="text-4xl font-bold text-foreground">
               Mock Interview Instructions
@@ -171,13 +174,6 @@ const GuidelinesScreen: React.FC<{
           {/* Action Buttons */}
           <div className="flex gap-3 pt-4 border-t border-border">
             <Button
-              variant="outline"
-              onClick={onBack}
-              className="flex-1"
-            >
-              Back to Home
-            </Button>
-            <Button
               onClick={handleStartClick}
               disabled={!agreedToTerms}
               className="flex-1 bg-gradient-primary hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
@@ -210,7 +206,7 @@ const Interview = () => {
   };
 
   const handleBackHome = () => {
-    navigate("/");
+    navigate("/practice");
   };
 
   return (

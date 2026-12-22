@@ -1,3 +1,4 @@
+import { eyeMonitor } from "@/lib/eyeMonitor";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { openCamera, playCamera, cameraMessage } from "@/lib/camera";
 import { loadFace, loadPeople } from "@/lib/detectionModels";
@@ -23,6 +24,7 @@ export const WARNING_MESSAGES: Record<WarningType, string> = {
 
 export interface ProctoringState {
   status: string;
+  attention: string;
   warnings: WarningType[];
   logs: ProctorEvent[];
   cameraDenied: boolean;
@@ -32,7 +34,8 @@ export interface ProctoringState {
   videoRef: React.RefObject<HTMLVideoElement>;
 }
 
-export function useProctoringDetection(sessionId: string): ProctoringState {
+export function useProctoringDetection(sessionId: string, mode: "full" | "coding" | "assessment" = "full"): ProctoringState {
+  const [attention, setAttention] = useState("");
   const videoRef = useRef<HTMLVideoElement>(null!);
   const [status, setStatus] = useState("Initializing camera...");
   const [warnings, setWarnings] = useState<WarningType[]>([]);
@@ -43,6 +46,7 @@ export function useProctoringDetection(sessionId: string): ProctoringState {
 
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => {
+    setAttention("");
     setCameraDenied(false);
     setWarnings([]);
     setModelError(null);
@@ -55,6 +59,7 @@ export function useProctoringDetection(sessionId: string): ProctoringState {
 
   const logEvent = useCallback(
     (event: WarningType) => {
+      if (mode !== "full") return;
       const now = Date.now();
       if (now - (lastLoggedRef.current[event] ?? 0) < LOG_DEDUPE_MS) return;
       lastLoggedRef.current[event] = now;
@@ -68,11 +73,12 @@ export function useProctoringDetection(sessionId: string): ProctoringState {
       setLogs((prev) => [...prev, entry]);
       sendProctorLog(entry);
     },
-    [sessionId]
+    [sessionId, mode]
   );
 
   useEffect(() => {
     const video = videoRef.current;
+    let eyes: ReturnType<typeof eyeMonitor> | undefined;
     let stopped = false;
     let stream: MediaStream | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -85,6 +91,7 @@ export function useProctoringDetection(sessionId: string): ProctoringState {
     function stop() {
       if (stopped) return;
       stopped = true;
+      eyes?.close();
       clearTimeout(timer);
       clearTimeout(watchdog);
       if (stream) {
@@ -93,7 +100,7 @@ export function useProctoringDetection(sessionId: string): ProctoringState {
           track.stop();
         });
         if (video?.srcObject === stream) video.srcObject = null;
-        registerWebcamStream(null, null);
+        if (mode !== "coding") registerWebcamStream(null, null);
       }
     }
 
@@ -116,8 +123,13 @@ export function useProctoringDetection(sessionId: string): ProctoringState {
       const track = stream?.getVideoTracks()[0];
       if (!track || track.readyState === "ended") return disconnected();
       if (!video || track.muted || video.paused || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+        setAttention(eyes?.reset() ?? "");
         setWarnings([]);
         setModelError("Waiting for camera frames.");
+      } else if (mode !== "full") {
+        const objects = people ? await people.detect(video).catch(() => null) : null;
+        if (stopped) return;
+        setAttention((track.muted ? eyes?.reset() : eyes?.sample(video, objects)) ?? "");
       } else if (face || people) {
         // Run sequentially because COCO temporarily changes TensorFlow backends.
         const faces = face ? await face.estimateFaces(video, false).catch(() => null) : null;
@@ -125,6 +137,7 @@ export function useProctoringDetection(sessionId: string): ProctoringState {
         const persons = people ? await people.detect(video).catch(() => null) : null;
         if (stopped) return;
         if (!track.muted && track.readyState === "live" && video.readyState >= 2 && !video.paused) {
+          setAttention(eyes?.sample(video, persons, faces?.length === 1) ?? "");
           const next: WarningType[] = [];
           if (faces?.length === 0) next.push("no_face_detected");
           if (faces && faces.length > 1) next.push("multiple_faces_detected");
@@ -172,9 +185,11 @@ export function useProctoringDetection(sessionId: string): ProctoringState {
       }
       if (stopped) return;
       clearTimeout(watchdog);
-      registerWebcamStream(stream, video);
+      if (mode === "full") registerWebcamStream(stream, video);
+      if (mode === "assessment") registerWebcamStream(stream);
+      eyes = eyeMonitor();
       setStatus("Loading detection models...");
-      void loadFace().then(model => { face = model; }, () => { faceFailed = true; });
+      if (mode === "full") void loadFace().then(model => { face = model; }, () => { faceFailed = true; });
       void loadPeople().then(model => { people = model; }, () => { peopleFailed = true; });
       watchdog = setTimeout(() => {
         if (!face) faceFailed = true;
@@ -184,7 +199,7 @@ export function useProctoringDetection(sessionId: string): ProctoringState {
     }
     void start();
     return stop;
-  }, [attempt, logEvent]);
+  }, [attempt, logEvent, mode]);
 
-  return { status, warnings, logs, cameraDenied, modelsLoading, modelError, videoRef, retry };
+  return { attention, status, warnings, logs, cameraDenied, modelsLoading, modelError, videoRef, retry };
 }
