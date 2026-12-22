@@ -74,6 +74,17 @@ router.get('/', async (req, res) => {
         },
       },
       { $unwind: '$sectionResults' },
+      // Exclude legacy duration-only voice grades before summing either side.
+      { $match: { $or: [
+        { 'sectionResults.type': { $ne: 'voice-interview' } },
+        {
+          'sectionResults.meta.incomplete': { $ne: true },
+          'sectionResults.meta.conversationTurns': { $gt: 0 },
+          'sectionResults.meta.durationSeconds': { $gt: 0 },
+          'sectionResults.score': { $type: 'number' },
+          'sectionResults.maxScore': { $gt: 0 },
+        },
+      ] } },
       {
         $group: {
           _id: '$userId',
