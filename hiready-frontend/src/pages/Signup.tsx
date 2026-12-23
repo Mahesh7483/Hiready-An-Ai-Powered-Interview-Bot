@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -6,7 +6,7 @@ import { Label } from "@/components/ui/label";
 import { ArrowLeft, GraduationCap, Mail, Lock, User } from "lucide-react";
 import { toast } from "sonner";
 import { signInWithGoogle } from "@/lib/auth";
-import { authAPI } from "@/lib/api";
+import { authAPI, warmAuthServer } from "@/lib/api";
 import { saveSession } from "@/lib/session";
 
 const Signup = () => {
@@ -18,8 +18,13 @@ const Signup = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
 
+  const inFlight = useRef(false);
+
+  useEffect(() => { void warmAuthServer().catch(() => {}); }, []);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (inFlight.current) return;
 
     if (password !== confirmPassword) {
       toast.error("Passwords do not match");
@@ -31,12 +36,13 @@ const Signup = () => {
       return;
     }
 
+    inFlight.current = true;
     setIsLoading(true);
 
     try {
       const response = await authAPI.signup({
-        name,
-        email,
+        name: name.trim(),
+        email: email.trim(),
         password,
         confirmPassword
       });
@@ -55,11 +61,14 @@ const Signup = () => {
       toast.error(message || "Failed to create account");
       console.error("Signup error:", error);
     } finally {
+      inFlight.current = false;
       setIsLoading(false);
     }
   };
 
   const handleGoogleSignup = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setGoogleLoading(true);
     try {
       const userData = await signInWithGoogle();
@@ -70,6 +79,7 @@ const Signup = () => {
       toast.error(message || "Failed to sign up with Google");
       console.error("Google sign-up error:", error);
     } finally {
+      inFlight.current = false;
       setGoogleLoading(false);
     }
   };
@@ -99,7 +109,7 @@ const Signup = () => {
             variant="outline"
             className="w-full mb-6"
             onClick={handleGoogleSignup}
-            disabled={googleLoading}
+            disabled={googleLoading || isLoading}
             type="button"
           >
             {googleLoading ? (
@@ -210,7 +220,7 @@ const Signup = () => {
             <Button
               type="submit"
               className="w-full bg-gradient-primary hover:opacity-90 transition-opacity"
-              disabled={isLoading}
+              disabled={isLoading || googleLoading}
             >
               {isLoading ? "Creating account..." : "Create Account"}
             </Button>
