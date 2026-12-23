@@ -289,11 +289,12 @@ describe('a company never sees another company instrument', () => {
     expect(templates).not.toContain(String(ids.tplA));
   });
 
-  test('practice interviews are not served as hiring evidence', async () => {
+  test('practice and silent interviews are not served as hiring evidence', async () => {
     seed('interviews', {
       user: ids.candidate,
       mode: 'practice',
       role: 'SDE',
+      conversationLog: [{role: 'user', text: 'I implemented the API.'}],
       analysisJson: { overallScore: 80, performanceBreakdown: { clarity: 8 } },
       createdAt: new Date(),
     });
@@ -301,8 +302,14 @@ describe('a company never sees another company instrument', () => {
       user: ids.candidate,
       mode: 'assessment',
       role: 'SDE',
+      conversationLog: [{role: 'user', text: 'I implemented the API.'}],
       analysisJson: { overallScore: 65, performanceBreakdown: { clarity: 6 } },
       createdAt: new Date(),
+    });
+    seed('interviews', {
+      user: ids.candidate, mode: 'assessment', role: 'SDE',
+      conversationLog: [{role: 'interviewer', text: 'Please introduce yourself.'}],
+      analysisJson: {overallScore: 75}, createdAt: new Date(),
     });
     const res = await as(request(app).get(`/api/hire/candidates/${ids.candidate}`), ids.recruiterA);
     expect(res.body.interviews).toHaveLength(1);

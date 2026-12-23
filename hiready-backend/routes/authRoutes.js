@@ -153,7 +153,7 @@ router.post("/signup", async (req, res) => {
   if (!name || typeof name !== "string" || name.trim().length < 2) {
     return res.status(400).json({ message: "Name must be at least 2 characters" });
   }
-  if (!email || !EMAIL_RE.test(email)) {
+  if (typeof email !== "string" || !EMAIL_RE.test(email.trim())) {
     return res.status(400).json({ message: "A valid email is required" });
   }
   if (!password || typeof password !== "string" || password.length < 8) {
@@ -164,7 +164,8 @@ router.post("/signup", async (req, res) => {
   }
 
   try {
-    const existingUser = await User.findOne({ email: email.toLowerCase() });
+    const normalizedEmail = email.trim().toLowerCase();
+    const existingUser = await User.findOne({ email: normalizedEmail });
     if (existingUser) {
       return res.status(400).json({ message: "Unable to register with these details" });
     }
@@ -173,7 +174,7 @@ router.post("/signup", async (req, res) => {
 
     const user = new User({
       name: name.trim(),
-      email: email.toLowerCase(),
+      email: normalizedEmail,
       password: hashedPassword
     });
 
@@ -194,8 +195,12 @@ router.post("/signup", async (req, res) => {
       }
     });
   } catch (error) {
-    console.error("Signup error:", error.message);
-    res.status(500).json({ error: "Internal server error" });
+    // A concurrent signup can race the lookup; the unique email index is authoritative.
+    if (error?.code === 11000) {
+      return res.status(400).json({ message: "Unable to register with these details" });
+    }
+    console.error("Signup error:", error.name, error.code || "unknown");
+    res.status(500).json({ error: "Registration temporarily unavailable. Please try again." });
   }
 });
 

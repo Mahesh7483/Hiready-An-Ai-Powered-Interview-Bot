@@ -23,6 +23,7 @@ const CandidateWebcamMonitor: React.FC<Props> = ({
   onLogsUpdate,
 }) => {
   const {
+    attention,
     status,
     warnings,
     logs,
@@ -30,6 +31,7 @@ const CandidateWebcamMonitor: React.FC<Props> = ({
     modelsLoading,
     modelError,
     videoRef,
+    retry,
   } = useProctoringDetection(sessionId);
 
   // Notify parent whenever logs change so they can be persisted on interview end
@@ -56,7 +58,8 @@ const CandidateWebcamMonitor: React.FC<Props> = ({
           <div className="flex flex-col items-center justify-center w-full h-full gap-2 bg-muted/50 p-4 text-center">
             <Camera className="w-10 h-10 text-destructive" />
             <p className="text-xs text-destructive font-medium">
-              Camera access is required for the interview.
+              {status}{" "}
+              <button type="button" onClick={retry} className="underline">Retry</button>
             </p>
           </div>
         ) : (
@@ -91,13 +94,16 @@ const CandidateWebcamMonitor: React.FC<Props> = ({
       <h3 className="text-xl font-semibold text-foreground mb-1">{candidateName} (You)</h3>
       <p className="text-sm text-muted-foreground mb-3">Candidate</p>
 
+      {!cameraDenied && attention && (
+        <p className="text-xs text-muted-foreground mb-1" title="Estimated locally. These hints do not affect your score.">{attention}</p>
+      )}
       {/* Status line */}
       {!cameraDenied && (
         <div className="w-full max-w-[260px]">
           {modelError ? (
             <div className="flex items-center gap-2 text-xs text-destructive px-3 py-1.5 bg-destructive/10 rounded-md">
               <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-              <span>{modelError}</span>
+              <span>{modelError} <button type="button" onClick={retry} className="underline">Retry</button></span>
             </div>
           ) : modelsLoading ? (
             <div className="flex items-center gap-2 text-xs text-muted-foreground px-3 py-1.5">

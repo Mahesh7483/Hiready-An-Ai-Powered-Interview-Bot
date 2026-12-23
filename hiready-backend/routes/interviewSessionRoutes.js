@@ -1,3 +1,4 @@
+const { eligible, completedFilter, scoredFilter, publicSession } = require('../services/interviewEligibility');
 const express = require('express');
 const mongoose = require('mongoose');
 const InterviewSession = require('../models/InterviewSession');
@@ -33,6 +34,9 @@ router.post('/sessions', async (req, res) => {
   if (!Array.isArray(conversationLog)) {
     return res.status(400).json({ error: 'conversationLog array is required' });
   }
+  if (conversationLog.some(m => typeof m?.text !== 'string' || !m.text.trim())) {
+    return res.status(400).json({ error: 'Each conversation entry requires non-empty text' });
+  }
   // Hard size guard: max ~80 entries (40 questions round-trip), each capped
   if (conversationLog.length > 80) {
     return res.status(400).json({ error: 'conversationLog too large' });
@@ -63,8 +67,9 @@ router.post('/sessions', async (req, res) => {
       interviewType:
         interviewType === 'behavioral' ? 'behavioral' : 'technical'
     });
+    doc.incomplete = req.body.incomplete === true || !eligible(doc);
     await doc.save();
-    res.status(201).json({ message: 'Interview session saved', id: doc._id });
+    res.status(201).json({ message: 'Interview session saved', id: doc._id, incomplete: doc.incomplete });
   } catch (err) {
     console.error('Save interview session error:', err.message);
     res.status(500).json({ error: 'Internal server error' });
@@ -76,11 +81,14 @@ router.get('/sessions', async (req, res) => {
   try {
     const limit = Math.min(parseInt(req.query.limit, 10) || 50, 100);
     const items = await InterviewSession.find({ user: req.user.id })
-      .select('sessionId role experienceLevel mode durationSeconds integrity analyzedAt createdAt')
+      .select('sessionId role experienceLevel mode durationSeconds integrity analyzedAt createdAt incomplete conversationLog.role conversationLog.text metricsJson.totals')
       .sort({ createdAt: -1 })
       .limit(limit)
       .lean();
-    res.json({ items });
+    res.json({ items: items.map(item => {
+      const { conversationLog, metricsJson, ...summary } = publicSession(item);
+      return summary;
+    }) });
   } catch (err) {
     console.error('List interview sessions error:', err.message);
     res.status(500).json({ error: 'Internal server error' });
@@ -94,7 +102,7 @@ router.get('/sessions/summary', async (req, res) => {
     since.setDate(since.getDate() - 30);
 
     const [totals] = await InterviewSession.aggregate([
-      { $match: { user: toObjectId(req.user.id) } },
+      { $match: { user: toObjectId(req.user.id), ...completedFilter() } },
       {
         $group: {
           _id: null,
@@ -120,16 +128,15 @@ router.get('/sessions/summary', async (req, res) => {
   }
 });
 
-// PATCH /api/interviews/sessions/:id/analysis — attach the report analysis
 // GET /api/interviews/sessions/leaderboard — ranked by AI-analyzed interview
 // score (avg of analysisJson.overallScore across each user's analyzed sessions)
 router.get('/sessions/leaderboard', async (req, res) => {
   try {
     const rows = await InterviewSession.aggregate([
-      { $match: { analysisJson: { $ne: null } } },
+      { $match: scoredFilter() },
       {
         $addFields: {
-          scoreNum: { $toDouble: { $ifNull: ['$analysisJson.overallScore', 0] } },
+          scoreNum: '$analysisJson.overallScore',
         },
       },
       {
@@ -184,33 +191,17 @@ router.get('/sessions/leaderboard', async (req, res) => {
   }
 });
 
-router.patch('/sessions/:id/analysis', async (req, res) => {
-  if (!isValidId(req.params.id)) return res.status(400).json({ error: 'Invalid id' });
-  const { analysisJson } = req.body;
-  if (!analysisJson || typeof analysisJson !== 'object') {
-    return res.status(400).json({ error: 'analysisJson object is required' });
-  }
-  try {
-    const updated = await InterviewSession.findOneAndUpdate(
-      { _id: req.params.id, user: req.user.id },
-      { analysisJson, analyzedAt: new Date() },
-      { new: true }
-    ).select('_id').lean();
-    if (!updated) return res.status(404).json({ error: 'Not found' });
-    res.json({ message: 'Analysis attached' });
-  } catch (err) {
-    console.error('Attach interview analysis error:', err.message);
-    res.status(500).json({ error: 'Internal server error' });
-  }
+// Only the authenticated analysis service can persist a score.
+router.patch('/sessions/:id/analysis', (_req, res) => {
+  res.status(410).json({ error: 'Use the saved interview analysis endpoint.' });
 });
 
-// GET /api/interviews/sessions/:id — one full session (must own it)
 router.get('/sessions/:id', async (req, res) => {
   if (!isValidId(req.params.id)) return res.status(400).json({ error: 'Invalid id' });
   try {
     const item = await InterviewSession.findOne({ _id: req.params.id, user: req.user.id }).lean();
     if (!item) return res.status(404).json({ error: 'Not found' });
-    res.json(item);
+    res.json(publicSession(item));
   } catch (err) {
     console.error('Get interview session error:', err.message);
     res.status(500).json({ error: 'Internal server error' });
@@ -254,13 +245,12 @@ async function executeCascadeDeletion(sessionDoc, userId) {
         purgedSnapshotsCount: snapshotResult.deletedCount || 0
       };
     }
-  } catch (txErr) {
+  } catch (error) {
     if (dbSession) {
-      // Already aborted, or the connection went away — either way there is
-      // nothing left to roll back and the fallback below still runs.
       try { await dbSession.abortTransaction(); } catch { /* nothing to abort */ }
     }
-    // Transaction not supported on standalone local Mongo; fall through to parallel cleanup
+    // Never retry a failed transaction as unrelated writes. Preserve the session for retry.
+    throw error;
   } finally {
     if (dbSession) {
       try { dbSession.endSession(); } catch { /* already ended */ }
@@ -272,9 +262,9 @@ async function executeCascadeDeletion(sessionDoc, userId) {
   // biometric frames, which are a separate collection since Phase A.
   const [proctorResult, snapshotResult] = await Promise.all([
     ProctorLog.deleteMany(proctorQuery),
-    ProctorSnapshot.deleteMany(proctorQuery),
-    InterviewSession.deleteOne({ _id: sessionDoc._id })
+    ProctorSnapshot.deleteMany(proctorQuery)
   ]);
+  await InterviewSession.deleteOne({ _id: sessionDoc._id });
 
   return {
     success: true,

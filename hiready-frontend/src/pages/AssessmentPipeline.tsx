@@ -11,7 +11,8 @@ import { toast } from "sonner";
 import { assessmentAPI, type AttemptDTO, type AssessmentSectionDTO } from "@/lib/assessmentApi";
 import { apiJson, apiFetch } from "@/lib/api";
 import { reportViolationEvent } from "@/lib/assessmentProctor";
-import { registerWebcamStream, captureWebcamSnapshot } from "@/lib/webcamSnap";
+import { AttentionStatus } from "@/components/proctoring/AttentionStatus";
+import { captureWebcamSnapshot } from "@/lib/webcamSnap";
 
 interface QuizQ {
   _id: string;
@@ -154,32 +155,6 @@ const AssessmentPipeline = () => {
     };
   }, [attempt, attempt?.status, attempt?._id]);
 
-  // ── Webcam stream for section-boundary face re-verification ──
-  useEffect(() => {
-    if (!attempt || attempt.status === "completed" || attempt.status === "auto_submitted") return;
-    let stream: MediaStream | null = null;
-    let cancelled = false;
-    navigator.mediaDevices
-      ?.getUserMedia({ video: { width: 320, height: 240, facingMode: "user" }, audio: false })
-      .then((s) => {
-        if (cancelled) {
-          s.getTracks().forEach((t) => t.stop());
-          return;
-        }
-        stream = s;
-        registerWebcamStream(s);
-      })
-      .catch(() => {
-        /* camera unavailable — evidence is best-effort, never blocks the attempt */
-      });
-    return () => {
-      cancelled = true;
-      registerWebcamStream(null);
-      stream?.getTracks().forEach((t) => t.stop());
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- (re)register once per attempt
-  }, [attempt?._id]);
-
   // ── Face re-verification at each section boundary (same person throughout?) ──
   useEffect(() => {
     if (!attempt || attempt.status !== "in_progress" || !attempt.sectionStartedAt) return;
@@ -313,17 +288,15 @@ const AssessmentPipeline = () => {
     if (!attempt || !activeSection) return;
     setSubmitting(true);
     try {
-      let durationSeconds = 0;
-      try {
-        const m = JSON.parse(sessionStorage.getItem("interviewMetrics") || "{}");
-        durationSeconds = m?.totals?.speakingSec || 0;
-      } catch { /* ignore */ }
       const data = await assessmentAPI.submitSection(attempt._id, activeSection.index, {
-        durationSeconds,
-        conversationTurns: 0,
+        sessionId: sessionStorage.getItem("interviewSessionId"),
       });
       setAttempt(data.attempt);
-      toast.success("Interview section complete");
+      if (data.attempt.sectionResults[activeSection.index]?.score == null) {
+        toast.info("Interview incomplete. No score was assigned.");
+      } else {
+        toast.success("Interview section complete");
+      }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Submit failed");
     } finally {
@@ -378,13 +351,13 @@ const AssessmentPipeline = () => {
           <Card className="mb-6">
             <CardContent className="py-8 text-center">
               <p className="text-5xl font-bold text-primary">
-                {attempt.sectionResults.reduce((s, r) => s + r.score, 0).toFixed(1)}
+                {attempt.sectionResults.some(r => r.score != null) ? attempt.sectionResults.reduce((s, r) => s + (r.score ?? 0), 0).toFixed(1) : "Not scored"}
               </p>
               <p className="text-muted-foreground mt-2">Total score</p>
               <div className="flex justify-center gap-6 mt-6">
                 {attempt.sectionResults.map((r, i) => (
                   <div key={i} className="text-sm">
-                    <p className="font-semibold text-foreground">{r.score}/{r.maxScore}</p>
+                    <p className="font-semibold text-foreground">{r.score == null ? "Not scored" : `${r.score}/${r.maxScore}`}</p>
                     <p className="text-muted-foreground text-xs">{r.type}</p>
                   </div>
                 ))}
@@ -461,6 +434,7 @@ const AssessmentPipeline = () => {
               <Clock className="w-4 h-4" />
               <span className={remainingMin <= 2 ? "text-red-600" : ""}>{fmtTime(sectionRemaining ?? 0)}</span>
             </div>
+            {attempt.status === "in_progress" && <AttentionStatus assessment key={attempt._id} />}
             <Badge variant="outline" className="gap-1">
               <ShieldAlert className="w-3.5 h-3.5" />
               {attempt.violationScore} / {attempt.violationThreshold}

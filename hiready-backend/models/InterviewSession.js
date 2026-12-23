@@ -25,6 +25,7 @@ const InterviewSessionSchema = new mongoose.Schema(
       default: 'technical'
     },
     durationSeconds: { type: Number, default: 0, min: 0 },
+    incomplete: { type: Boolean, default: false },
     conversationLog: [
       {
         role: { type: String, enum: ['interviewer', 'user'], required: true },

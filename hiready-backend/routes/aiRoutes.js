@@ -580,14 +580,26 @@ router.post(
 
 // POST /api/ai/interview-analyze — scores an interview transcript server-side
 router.post('/interview-analyze', async (req, res) => {
-  const { transcript, targetRole } = req.body;
-
-  if (!transcript || typeof transcript !== 'string' || transcript.length < 20 || transcript.length > 60000) {
-    return res.status(400).json({ error: 'transcript must be a string between 20 and 60000 characters' });
+  const { sessionId } = req.body;
+  if (typeof sessionId !== 'string' || !/^[a-f0-9]{24}$/i.test(sessionId)) {
+    return res.status(400).json({ error: 'A saved interview session is required.' });
   }
-
-  const safeRole = String(targetRole || '').slice(0, 120);
-
+  const InterviewSession = require('../models/InterviewSession');
+  const { eligible, validAnalysis, answer, completedFilter } = require('../services/interviewEligibility');
+  const owner = { _id: sessionId, user: req.user.id };
+  let session;
+  try {
+    session = await InterviewSession.findOne(owner).lean();
+  } catch {
+    return res.status(500).json({ error: 'Could not read the interview.' });
+  }
+  if (!session) return res.status(404).json({ error: 'Session not found.' });
+  if (!eligible(session)) return res.status(422).json({ incomplete: true, error: 'Interview incomplete. No score available.' });
+  if (validAnalysis(session.analysisJson)) return res.json(session.analysisJson);
+  const transcript = session.conversationLog.filter(m => m.role === 'interviewer' || answer(m))
+    .map(m => (m.role === 'user' ? 'CANDIDATE: ' : 'INTERVIEWER: ') + m.text).join('\n\n');
+  if (transcript.length > 60000) return res.status(400).json({ error: 'Transcript too long.' });
+  const safeRole = session.role;
   const prompt = `You are an expert interview analyst. Analyze the following interview transcript and provide a detailed assessment.
 ${safeRole ? `\nTARGET ROLE: ${safeRole}` : ''}
 
@@ -642,7 +654,16 @@ Guidelines:
 
   try {
     const analysis = await groqJsonTask(prompt, { temperature: 0.3, maxTokens: 3000 });
-    return res.json(analysis);
+    if (!validAnalysis(analysis)) return res.status(502).json({ error: 'Incomplete AI response.' });
+    const saved = await InterviewSession.findOneAndUpdate(
+      { ...owner, ...completedFilter(), analysisJson: session.analysisJson ?? null },
+      { $set: { analysisJson: analysis, analyzedAt: new Date() } }, { new: true }
+    ).select('analysisJson').lean();
+    if (saved) return res.json(saved.analysisJson);
+    // Another report tab may have completed first.
+    const latest = await InterviewSession.findOne(owner).lean();
+    if (latest && eligible(latest) && validAnalysis(latest.analysisJson)) return res.json(latest.analysisJson);
+    return res.status(409).json({ error: 'Interview changed. Reload your report.' });
   } catch (err) {
     console.error('Interview analyze error:', err.message);
     return res.status(502).json({ error: 'AI provider request failed' });

@@ -47,6 +47,11 @@ function reset() {
 
 function matchOp(actual, op, operand) {
   switch (op) {
+    case '$exists': return (actual !== undefined) === operand;
+    case '$type': return typeof actual === operand;
+    case '$elemMatch': return Array.isArray(actual) && actual.some(row => matches(row, operand));
+    case '$regex': return typeof actual === 'string' && new RegExp(operand, 'u').test(actual);
+    case '$not': return !operand.test(actual);
     case '$in': return operand.some((o) => id(o) === id(actual));
     case '$nin': return !operand.some((o) => id(o) === id(actual));
     case '$ne': return id(actual) !== id(operand);
@@ -63,7 +68,7 @@ function matches(doc, filter = {}) {
     if (key === '$or') return expected.some((f) => matches(doc, f));
     if (key === '$and') return expected.every((f) => matches(doc, f));
 
-    const actual = doc[key];
+    const actual = key.split('.').reduce((value, part) => value?.[part], doc);
     const isOps = expected && typeof expected === 'object'
       && !Array.isArray(expected) && !(expected instanceof Date)
       && !(expected instanceof mongoose.Types.ObjectId)

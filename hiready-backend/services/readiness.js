@@ -1,3 +1,4 @@
+const { scoredFilter } = require('../services/interviewEligibility');
 const mongoose = require('mongoose');
 
 /**
@@ -29,13 +30,13 @@ async function computeReadiness(userId) {
     ? new mongoose.Types.ObjectId(userId)
     : userId;
 
-  // eslint-disable-next-line global-require
+   
   const TestResult = require('../models/TestResult');
-  // eslint-disable-next-line global-require
+   
   const InterviewSession = require('../models/InterviewSession');
-  // eslint-disable-next-line global-require
+   
   const CodingSubmission = require('../models/CodingSubmission');
-  // eslint-disable-next-line global-require
+   
   const ResumeAnalysis = require('../models/ResumeAnalysis');
 
   // ── Aptitude: accuracy over every graded answer ──
@@ -49,7 +50,7 @@ async function computeReadiness(userId) {
 
   // ── Interview: avg of AI analysis overallScore (0-100) ──
   const [interviewAgg] = await InterviewSession.aggregate([
-    { $match: { user: userOid, analysisJson: { $ne: null } } },
+    { $match: { user: userOid, ...scoredFilter() } },
     { $group: { _id: null, avg: { $avg: '$analysisJson.overallScore' } } },
   ]);
   const interviewScore = interviewAgg && Number.isFinite(interviewAgg.avg)

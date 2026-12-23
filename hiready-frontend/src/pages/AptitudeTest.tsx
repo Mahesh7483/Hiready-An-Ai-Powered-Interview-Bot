@@ -512,7 +512,7 @@ const AptitudeTest = (props: AptitudeTestProps) => {
                     </div>
                     <div className="flex items-start gap-3">
                       <AlertCircle className="w-5 h-5 text-warning mt-0.5 flex-shrink-0" />
-                      <p className="text-muted-foreground">Webcam proctoring will be active</p>
+                      <p className="text-muted-foreground">Webcam proctoring includes local gaze and phone hints. These hints do not affect scores.</p>
                     </div>
                     <div className="flex items-start gap-3">
                       <AlertCircle className="w-5 h-5 text-warning mt-0.5 flex-shrink-0" />
